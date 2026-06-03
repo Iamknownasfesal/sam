@@ -1,0 +1,25 @@
+{
+  "name": "@sam/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "module": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./generated": "./src/generated/index.ts"
+  },
+  "scripts": {
+    "summaries": "bun run scripts/summaries.ts",
+    "codegen": "bun run scripts/summaries.ts && sui-ts-codegen generate",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mysten/sui": "^2.17.0",
+    "@mysten/bcs": "^2.0.5"
+  },
+  "devDependencies": {
+    "@mysten/codegen": "^0.10.6",
+    "typescript": "^5.9.3"
+  }
+}

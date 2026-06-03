@@ -1,0 +1,11 @@
+[package]
+name = "InterestMath"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Jose Cerqueira (jose@interestprotocol.com)"]
+published-at = "0x99a1d666d9e4792bee2f34a2693aeab95a57b3c662da2e68574a03e929e60b0e"
+
+[dependencies]
+
+[addresses]
+interest_math = "0x99a1d666d9e4792bee2f34a2693aeab95a57b3c662da2e68574a03e929e60b0e"

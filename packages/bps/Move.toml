@@ -1,0 +1,11 @@
+[package]
+name = "InterestBPS"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Jose Cerqueira (jose@interestprotocol.com)"]
+published-at = "0x14844479546b92d12dc4c8476cbcb112b730d11341e01ee3a9f7146b88cfba77"
+
+[dependencies]
+
+[addresses]
+interest_bps = "0x14844479546b92d12dc4c8476cbcb112b730d11341e01ee3a9f7146b88cfba77"

@@ -1,0 +1,13 @@
+[package]
+name = "Sam"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+published-at = "0xd2550407673e08d06c4b1f16f31bb7313e5de02c5212f6e0627250e3bc72f282"
+
+[dependencies]
+InterestBPS = { local = "../bps" }
+InterestMath = { local = "../math" }
+
+[addresses]
+sam = "0xd2550407673e08d06c4b1f16f31bb7313e5de02c5212f6e0627250e3bc72f282"

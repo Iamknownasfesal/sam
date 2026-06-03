@@ -1,0 +1,16 @@
+[package]
+name = "SamSingle"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+
+[dependencies]
+Sam = { local = "../sam" }
+SamAdapters = { local = "../adapters" }
+InterestMath = { local = "../math" }
+ScallopProtocol = { git = "https://github.com/scallop-io/sui-lending-protocol.git", subdir = "contracts/protocol", rev = "main" }
+suilend = { local = "../../vendor/suilend" }
+SamSUI = { local = "../../coins/samSUI" }
+
+[addresses]
+sam_single = "0x0"

@@ -1,0 +1,58 @@
+{
+  "network": "mainnet",
+  "chainId": "35834a8a",
+  "admin": "0x15788c285cf736b48659ee396604671b597539d532dc221b781c9f496e81af88",
+  "packages": {
+    "InterestMath": "0x99a1d666d9e4792bee2f34a2693aeab95a57b3c662da2e68574a03e929e60b0e",
+    "InterestBPS": "0x14844479546b92d12dc4c8476cbcb112b730d11341e01ee3a9f7146b88cfba77",
+    "SamSUI": "0x48b646f36bffaf6ae45920d43f89dd260c34170e46bcf3497f6c6d35a23d9a2d",
+    "Sam": {
+      "typeAddress": "0xd2550407673e08d06c4b1f16f31bb7313e5de02c5212f6e0627250e3bc72f282",
+      "latest": "0x08779f8ce81f55cad157bd679fb745514ba09062c5a82603e369962c4641f2a9",
+      "upgradeCap": "0x5ddcf96cd5b782d928e5f090311a85e3e7b3cc6d91cd16f3614613a63dacead3"
+    },
+    "SamAdapters": {
+      "typeAddress": "0xdb96d18376a5ae96e6bb35a39e36076cb66202d12413e5ed153e5a9f2274c282",
+      "latest": "0xd3b18fcfca1b07df7f8d257e2fbc40088453999e4cfe285d41deb0109ce15fa7",
+      "upgradeCap": "0xfde44bc2d7f8beb098b0dcaddadd92643933a551c7c1131e6ca7d8e658c279ea"
+    },
+    "SamSingle": {
+      "latest": "0x8b3f1b7ed2095562964c9269a5ecb77d8dcfd1eee0eac6b372fcba80da44ba0d",
+      "upgradeCap": "0x4da0516b7ba52867b275fe08d02a90f9c379ed61a2d3a1ec3251f7f513e6dd0c"
+    }
+  },
+  "objects": {
+    "AllowedVersions": "0x48ad08b595355d0e088f840c68e6ec3749bbbb732380e4221d12edb3b19de19c",
+    "ACL": "0xa3c2ec7bc61f9697763f380935af32bfa05a5ad98fe605387bcd964250b75b67",
+    "SuperAdmin": "0x737622224a4cf4e4c0e50a5a831f197eb7824b13aac517b048ee48972617b650",
+    "Admin": "0x1a099119801a163f6cdcba6512e7dc9c3a550c46eb8c0b96c084dd69f5b9a76d",
+    "Publisher": "0xd1a3bf030c206bcd5262decbec5452002514fb0470c7bd8f226de16962278ce2"
+  },
+  "vaults": {
+    "samSUI": {
+      "coinIn": "0x2::sui::SUI",
+      "samCoin": "0x48b646f36bffaf6ae45920d43f89dd260c34170e46bcf3497f6c6d35a23d9a2d::samsui::SAMSUI",
+      "state": "0x67d8e0136cdd7a8f1927d7ed5d7c1f4123de9eb00c2c48b9c9b3f3982463ad1f",
+      "coinMetadata": "0x29b8aa26bf1d73ba3d6ffbe7b931c94958c45ef2d2e264e792f34d22f5729e34",
+      "adapters": {
+        "scallop": "0x1dafbd07d104f33d151f15bee703dfc9d55080de3d087c3eddb636ee6da68411",
+        "suilend": "0xdd4ad0a8ac8dbf0d0146caaccbc32b10e70df647e15c79718199f84b430eb8e2"
+      }
+    }
+  },
+  "external": {
+    "scallop": {
+      "package": "0xefe8b36d5b2e43728cc323298626b83177803521d195cfb11e15b910e892fddf",
+      "market": "0xa757975255146dc9686aa823b7838b507f315d704f428cbadad2f4ea061939d9",
+      "version": "0x07871c4b3c847a0f674510d4978d5cf6f960452795e8ff6f189fd2088a3f6ac7"
+    },
+    "suilend": {
+      "package": "0xf95b06141ed4a174f239417323bde3f209b972f5930d8521ea38a52aff3a6ddf",
+      "lendingMarket": "0x84030d26d85eaa7035084a057f2f11f701b7e2e4eda87551becbc7c97505ece1",
+      "mainPoolType": "0xf95b06141ed4a174f239417323bde3f209b972f5930d8521ea38a52aff3a6ddf::suilend::MAIN_POOL",
+      "suiReserveArrayIndex": 0
+    },
+    "suiSystemState": "0x0000000000000000000000000000000000000000000000000000000000000005",
+    "clock": "0x0000000000000000000000000000000000000000000000000000000000000006"
+  }
+}

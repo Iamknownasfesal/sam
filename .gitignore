@@ -1,0 +1,32 @@
+# --- Markdown: keep only the root README, ignore all other docs/notes ---
+*.md
+!/README.md
+
+# --- macOS / editors ---
+.DS_Store
+._*
+.vscode/
+.idea/
+.history/
+
+# --- Move build artifacts ---
+build/
+**/build/
+**/package_summaries/
+
+# --- Rust ---
+target/
+
+# --- Node / Bun ---
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env*
+
+# --- Indexer / local data ---
+*.sqlite
+*.sqlite-*
+
+# --- logs ---
+*.log

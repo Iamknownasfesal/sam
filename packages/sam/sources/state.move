@@ -1,0 +1,331 @@
+// Copyright (c) 2026 Fesal
+// SPDX-License-Identifier: LicenseRef-SAM-1.0
+
+module sam::state;
+
+use interest_math::fixed18::Fixed18;
+use sam::{
+    acl::AdminWitness,
+    ptr::{Self, ProtocolRequest},
+    rbr::RebalanceRequest,
+    sam::SAM,
+    sam_allowed_versions::AllowedVersions,
+    state_inner::{Self, SamStateV1},
+    wdr::WithdrawRequest
+};
+use std::type_name::TypeName;
+use sui::{balance::{Self, Balance}, coin::{Coin, CoinMetadata, TreasuryCap}, dynamic_field as dof};
+
+// === Structs ===
+
+public struct Key() has copy, drop, store;
+
+public struct SAMState<phantom CoinIn, phantom SamCoin> has key {
+    id: UID,
+}
+
+// === New SAM Functions ===
+
+public fun new<CoinIn, SamCoin>(
+    coin_metadata: &CoinMetadata<SamCoin>,
+    treasury_cap: TreasuryCap<SamCoin>,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+    ctx: &mut TxContext,
+) {
+    av.assert_pkg_version();
+
+    let mut sam = SAMState<CoinIn, SamCoin> {
+        id: object::new(ctx),
+    };
+
+    let state = state_inner::new<CoinIn, SamCoin>(treasury_cap, coin_metadata, ctx);
+
+    dof::add(&mut sam.id, Key(), state);
+
+    transfer::share_object(sam)
+}
+
+// === User Functions ===
+
+public fun deposit<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    coin_in: Coin<CoinIn>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): Coin<SamCoin> {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    state.consume_protocol_earnings(protocol_request);
+    state.deposit(coin_in, ctx)
+}
+
+public fun withdraw<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    sam_coin: Coin<SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>) {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    let liquidity = state.consume_protocol_earnings(protocol_request);
+    state.withdraw(sam_coin, liquidity, ctx)
+}
+
+// === Rebalance Functions ===
+
+public fun rebalance<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    from_protocols: vector<Option<TypeName>>,
+    to_protocols: vector<Option<TypeName>>,
+    amounts: vector<u64>,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    state.consume_protocol_earnings(protocol_request);
+    state.rebalance(from_protocols, to_protocols, amounts, ctx)
+}
+
+/// Permissionless rebalance: callable by anyone (no admin). Each move is validated on-chain so it
+/// only routes funds toward higher (or equal) APR, using the protocols' own on-chain APRs.
+public fun rebalance_auto<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    from_protocols: vector<Option<TypeName>>,
+    to_protocols: vector<Option<TypeName>>,
+    amounts: vector<u64>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    let liquidity = state.consume_protocol_earnings(protocol_request);
+    state.rebalance_auto(from_protocols, to_protocols, amounts, &liquidity, ctx)
+}
+
+/// Called by a protocol's adapter (authenticated by its `Witness`) to record its current learned APR
+/// and liquidity depth, which `rebalance_optimal` uses to score allocations.
+public fun record_point<CoinIn, SamCoin, Witness: drop>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    apr: Fixed18,
+    depth: Fixed18,
+    _: Witness,
+    av: &AllowedVersions,
+) {
+    av.assert_pkg_version();
+    self.state_mut().record_point<CoinIn, SamCoin, Witness>(apr, depth);
+}
+
+/// Fully on-chain permissionless rebalance: distributes the idle balance across protocols
+/// proportional to score = apr x depth. Anyone may call it; the amounts are computed on-chain, so no
+/// single protocol can be over-allocated and no admin decides the split.
+public fun rebalance_optimal<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    state.consume_protocol_earnings(protocol_request);
+    state.rebalance_optimal(ctx)
+}
+
+// === Admin Functions ===
+
+public fun set_paused<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    paused: bool,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().set_paused(paused);
+}
+
+public fun update_deposit_fee<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    new_deposit_fee: u64,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().update_deposit_fee(new_deposit_fee);
+}
+
+public fun update_withdraw_fee<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    new_withdraw_fee: u64,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().update_withdraw_fee(new_withdraw_fee);
+}
+
+public fun update_protocol_fee<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    new_protocol_fee: u64,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().update_protocol_fee(new_protocol_fee);
+}
+
+public fun register_protocol<CoinIn, SamCoin, Witness>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().register_protocol<CoinIn, SamCoin, Witness>();
+}
+
+public fun unregister_protocol<CoinIn, SamCoin, Witness>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().unregister_protocol<CoinIn, SamCoin, Witness>();
+}
+
+public fun withdraw_fees<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+    ctx: &mut TxContext,
+): Coin<CoinIn> {
+    av.assert_pkg_version();
+    self.state_mut().withdraw_all_fees().into_coin(ctx)
+}
+
+// === Protocol Request Functions ===
+
+public fun new_protocol_request<CoinIn, SamCoin>(
+    _: &mut SAMState<CoinIn, SamCoin>,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+): ProtocolRequest<CoinIn> {
+    av.assert_pkg_version();
+    ptr::request()
+}
+
+public fun approve_protocol_request<CoinIn, SamCoin, Witness: drop>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: &mut ProtocolRequest<CoinIn>,
+    available: Fixed18,
+    apr: Fixed18,
+    earnings: Balance<CoinIn>,
+    witness: Witness,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+) {
+    av.assert_pkg_version();
+    self.state_mut().approve_protocol_request(protocol_request, available, apr, earnings, witness)
+}
+
+// === Withdraw Request Functions ===
+
+public fun fill_withdraw_request<CoinIn, SamCoin, Witness: drop>(
+    _: &mut SAMState<CoinIn, SamCoin>,
+    withdraw_request: &mut WithdrawRequest<CoinIn>,
+    coin_in: Balance<CoinIn>,
+    witness: Witness,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+) {
+    av.assert_pkg_version();
+    withdraw_request.fill(coin_in, witness)
+}
+
+public fun consume_withdraw_request<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    withdraw_requests: vector<WithdrawRequest<CoinIn>>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): Coin<CoinIn> {
+    av.assert_pkg_version();
+    let state = self.state_mut();
+    let mut coin_in = balance::zero();
+
+    withdraw_requests.destroy!(|request| {
+        coin_in.join(state.consume_withdraw(request, ctx))
+    });
+
+    coin_in.into_coin(ctx)
+}
+
+// === Rebalance Request Functions ===
+
+public fun allocate_to_protocol<CoinIn, SamCoin, Witness: drop>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    rebalance_request: RebalanceRequest<CoinIn>,
+    witness: Witness,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+): Balance<CoinIn> {
+    av.assert_pkg_version();
+    self.state_mut().allocate_to_protocol(rebalance_request, witness)
+}
+
+public fun reclaim_from_protocol<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    rebalance_request: RebalanceRequest<CoinIn>,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+) {
+    av.assert_pkg_version();
+    self.state_mut().reclaim_from_protocol(rebalance_request)
+}
+
+public fun fill_rebalance_request<CoinIn, SamCoin, Witness: drop>(
+    _: &mut SAMState<CoinIn, SamCoin>,
+    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    balance: Balance<CoinIn>,
+    witness: Witness,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+) {
+    av.assert_pkg_version();
+    rebalance_request.fill(balance, witness)
+}
+
+// === View Functions ===
+
+public fun decimals<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): u8 {
+    self.state().get_metadata().decimals()
+}
+
+// === Private Functions ===
+
+fun state<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): &SamStateV1<CoinIn, SamCoin> {
+    dof::borrow(&self.id, Key())
+}
+
+fun state_mut<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+): &mut SamStateV1<CoinIn, SamCoin> {
+    dof::borrow_mut(&mut self.id, Key())
+}
+
+// === Test Functions ===
+
+#[test_only]
+public fun state_for_test<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+): &SamStateV1<CoinIn, SamCoin> {
+    self.state()
+}

@@ -1,0 +1,94 @@
+SAM Source-Available License, Version 1.0
+
+Copyright (c) 2026 Fesal. All rights reserved.
+
+This is a source-available license. It is NOT an OSI-approved open-source
+license. It lets you read the code and reuse limited portions of it, but it
+does not let you take, fork, deploy, or operate the project as a whole. Have
+your own legal counsel review it before relying on it.
+
+This license governs use of the accompanying software, including the smart
+contracts, SDK, server, scripts, and documentation in this repository (the
+"Software"). By accessing, copying, or using the Software or any part of it,
+you agree to these terms. If you do not agree, you have no rights to the
+Software.
+
+1. DEFINITIONS
+
+   "Software" means this repository and all of its contents taken as a whole,
+   together with any substantial part of them.
+
+   "Portion" means a limited part of the source code that, by itself and
+   together with all other parts you take, does not amount to the whole or to a
+   substantial part of the Software or of its functionality.
+
+   "You" means the individual or entity exercising rights under this license.
+
+   This license does not apply to third-party code included in the repository
+   (for example, files under `vendor/` or third-party dependencies), which
+   remain governed by their own licenses.
+
+2. PERMITTED — REUSE OF PORTIONS
+
+   Subject to Section 4, you may copy, modify, and incorporate Portions of the
+   Software into your own independent works, including for commercial purposes,
+   provided that:
+
+   (a) you give attribution to "Fesal — SAM" with a link to the original
+       repository, in the source or documentation of your work;
+   (b) you do not, by combining Portions or by any other means, reproduce the
+       Software as a whole or a substantial part of it; and
+   (c) the Portions are integrated into a work that is not a substitute for, or
+       a re-implementation of, the Software as a whole.
+
+3. PERMITTED — INSPECTION AND EVALUATION
+
+   You may view, read, and study the Software, and run it privately for the sole
+   purpose of evaluation, testing, and security review. This Section grants no
+   right to deploy or operate the Software under Section 4.
+
+4. PROHIBITED — USE OF THE SOFTWARE AS A WHOLE
+
+   Except as expressly permitted in Sections 2 and 3, you may NOT:
+
+   (a) copy, publish, distribute, or sublicense the Software as a whole or a
+       substantial part of it;
+   (b) fork, mirror, or republish the repository as a whole;
+   (c) deploy, host, operate, or otherwise make available the Software, or any
+       derivative that is the whole or a substantial part of it, as part of any
+       product, application, or service, whether or not for a fee;
+   (d) use the Software, in whole or in substantial part, to provide a service
+       to third parties; or
+   (e) remove or alter this license, the copyright notices, or the license
+       identifiers in the files.
+
+5. NO TRADEMARK RIGHTS
+
+   This license grants no rights to use the names, logos, or trademarks
+   associated with the Software or its author.
+
+6. RESERVATION OF RIGHTS
+
+   All rights not expressly granted are reserved by the copyright holder. No
+   rights are granted by implication, estoppel, or otherwise. For any use beyond
+   these terms, you must obtain prior written permission from the copyright
+   holder.
+
+7. TERMINATION
+
+   Any breach of this license automatically terminates the rights granted to
+   you. On termination you must stop all use and destroy your copies, except for
+   Portions already lawfully incorporated under Section 2 before termination.
+
+8. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+9. LIMITATION OF LIABILITY
+
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+   OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE,
+   ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.

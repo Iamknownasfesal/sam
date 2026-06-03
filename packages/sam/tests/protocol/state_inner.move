@@ -1,0 +1,1478 @@
+#[allow(unused_mut_ref)]
+module sam::state_inner_tests;
+
+use interest_math::fixed18::{Self, Fixed18};
+use sam::{
+    btc::BTC,
+    ptr,
+    sam_btc::{Self, SAM_BTC},
+    sam_errors as errors,
+    state_inner::{Self, SamStateV1}
+};
+use std::type_name;
+use sui::{
+    balance::{Self, Balance},
+    coin::{Self, CoinMetadata, TreasuryCap},
+    test_scenario::{Self as ts, Scenario},
+    test_utils::{destroy, assert_eq}
+};
+
+const ADMIN: address = @0xa11ce;
+
+public struct Dapp {
+    scenario: Option<Scenario>,
+    state: Option<SamStateV1<BTC, SAM_BTC>>,
+}
+
+public struct DappWithAdapters {
+    scenario: Option<Scenario>,
+    state: Option<SamStateV1<BTC, SAM_BTC>>,
+    protocol_a_adapter: Option<ProtocolAAdapter>,
+    protocol_b_adapter: Option<ProtocolBAdapter>,
+}
+
+public struct ProtocolAAdapter has key, store {
+    id: UID,
+    balance: Balance<BTC>,
+    apr: Fixed18,
+    available: Fixed18,
+}
+
+public struct ProtocolBAdapter has key, store {
+    id: UID,
+    balance: Balance<BTC>,
+    apr: Fixed18,
+    available: Fixed18,
+}
+
+public struct ProtocolA has drop {}
+public struct ProtocolB has drop {}
+public struct ProtocolC has drop {}
+
+#[test]
+fun test_new_sam_state() {
+    let mut dapp = deploy();
+
+    dapp.tx!(|state, _| {
+        assert_eq(state.available_liquidity(), fixed18::zero());
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 0);
+        assert_eq(state.balance(), 0);
+        assert_eq(state.paused(), false);
+        assert_eq(state.exchange_rate().sam(), 0);
+        assert_eq(state.exchange_rate().coin_in(), 0);
+        assert_eq(state.fee_config().deposit().value(), 0);
+        assert_eq(state.fee_config().withdraw().value(), 0);
+        assert_eq(state.fee_config().protocol().value(), 0);
+        assert_eq(state.get_metadata().decimals(), 9);
+        assert_eq(state.get_metadata().name(), b"samBTC".to_string());
+        assert_eq(state.get_metadata().symbol(), b"samBTC".to_ascii_string());
+        assert_eq(state.get_registry().length(), 0);
+    });
+
+    dapp.end();
+}
+
+#[test]
+fun test_deposit_into_protocol() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(coin.value(), 1_000_000_000);
+        assert_eq(state.balance(), 1_000_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 1_000_000_000);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 1_000_000_000);
+
+        coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_idle_withdraw_from_protocol() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        assert_eq(coin.value(), 1_000_000_000);
+        assert_eq(requests.length(), 0);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_rebalance() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        assert_eq(allocation_a.value(), 500_000_000);
+        assert_eq(allocation_b.value(), 300_000_000);
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(500_000_000, 9),
+                );
+
+        protocol_b_adapter.available =
+            protocol_b_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(300_000_000, 9),
+                );
+
+        requests.destroy_empty();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_withdraw_after_rebalance() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        assert_eq(allocation_a.value(), 500_000_000);
+        assert_eq(allocation_b.value(), 300_000_000);
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(500_000_000, 9),
+                );
+
+        protocol_b_adapter.available =
+            protocol_b_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(300_000_000, 9),
+                );
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        requests.destroy_empty();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        assert_eq(coin.value(), 200_000_000);
+        assert_eq(requests.length(), 2);
+
+        let mut request_b = requests.pop_back();
+        assert_eq(request_b.get_coin_amount(), 300_000_000);
+        let coin_in_b = protocol_b_adapter.balance.split(request_b.get_coin_amount());
+        request_b.fill(coin_in_b, ProtocolB {});
+        let mut request_a = requests.pop_back();
+        assert_eq(request_a.get_coin_amount(), 500_000_000);
+        let coin_in_a = protocol_a_adapter.balance.split(request_a.get_coin_amount());
+        request_a.fill(coin_in_a, ProtocolA {});
+
+        let coin_in_b = state.consume_withdraw(request_b, scenario.ctx());
+        let coin_in_a = state.consume_withdraw(request_a, scenario.ctx());
+
+        coin_in_b.destroy_for_testing();
+        coin_in_a.destroy_for_testing();
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+// Regression: when accumulated rounding makes the exchange rate claim 1 unit more than the protocols
+// actually hold, the full withdrawal must still succeed (capped), not brick with insufficient_liquidity.
+#[test]
+fun test_withdraw_tolerates_rounding_drift() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+        requests.destroy_empty();
+
+        // Report 1 unit LESS available for A than was deployed -> simulates the drift.
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::u64_to_fixed18(499_999_999, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        let mut req_b = requests.pop_back();
+        let cb = protocol_b_adapter.balance.split(req_b.get_coin_amount());
+        req_b.fill(cb, ProtocolB {});
+        let mut req_a = requests.pop_back();
+        let ca = protocol_a_adapter.balance.split(req_a.get_coin_amount());
+        req_a.fill(ca, ProtocolA {});
+
+        coin.join(state.consume_withdraw(req_b, scenario.ctx()));
+        coin.join(state.consume_withdraw(req_a, scenario.ctx()));
+
+        // User receives the full amount minus the single drift unit, which stays in the vault.
+        assert_eq(coin.value(), 999_999_999);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_withdraw_after_rebalance_with_earnings_and_apr() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        assert_eq(allocation_a.value(), 500_000_000);
+        assert_eq(allocation_b.value(), 300_000_000);
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(500_000_000, 9),
+                );
+
+        protocol_b_adapter.available =
+            protocol_b_adapter
+                .available
+                .add(
+                    fixed18::u64_to_fixed18(300_000_000, 9),
+                );
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        requests.destroy_empty();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(100_000, 9),
+            balance::create_for_testing(100_000),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(500_000, 9),
+            balance::create_for_testing(500_000),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        assert_eq(coin.value(), 200_600_000);
+        assert_eq(requests.length(), 2);
+
+        let mut request_b = requests.pop_back();
+        assert_eq(request_b.get_coin_amount(), 300_000_000);
+        let coin_in_b = protocol_b_adapter.balance.split(request_b.get_coin_amount());
+        request_b.fill(coin_in_b, ProtocolB {});
+        let mut request_a = requests.pop_back();
+        assert_eq(request_a.get_coin_amount(), 500_000_000);
+        let coin_in_a = protocol_a_adapter.balance.split(request_a.get_coin_amount());
+        request_a.fill(coin_in_a, ProtocolA {});
+
+        let coin_in_b = state.consume_withdraw(request_b, scenario.ctx());
+        let coin_in_a = state.consume_withdraw(request_a, scenario.ctx());
+
+        coin.join(coin_in_b);
+        coin.join(coin_in_a);
+
+        assert_eq(coin.value(), 1_000_600_000);
+        assert_eq(state.total_coin_in(), 0);
+        assert_eq(state.available_liquidity().to_u64(9), 0);
+        assert_eq(state.deployed_liquidity().to_u64(9), 0);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_protocol_withdraw_tolerates_redeem_shortfall() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Deploy 800M into protocols, leaving 200M idle.
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter.available.add(fixed18::u64_to_fixed18(500_000_000, 9));
+        protocol_b_adapter.available =
+            protocol_b_adapter.available.add(fixed18::u64_to_fixed18(300_000_000, 9));
+
+        requests.destroy_empty();
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        // 200M serviced directly from idle, 800M owed from protocols.
+        assert_eq(coin.value(), 200_000_000);
+        assert_eq(requests.length(), 2);
+
+        // Each protocol redeems one unit less than requested (rounding shortfall).
+        // The old exact-equality fill/consume would abort here.
+        let mut request_b = requests.pop_back();
+        let coin_in_b = protocol_b_adapter.balance.split(request_b.get_coin_amount() - 1);
+        request_b.fill(coin_in_b, ProtocolB {});
+
+        let mut request_a = requests.pop_back();
+        let coin_in_a = protocol_a_adapter.balance.split(request_a.get_coin_amount() - 1);
+        request_a.fill(coin_in_a, ProtocolA {});
+
+        coin.join(state.consume_withdraw(request_b, scenario.ctx()));
+        coin.join(state.consume_withdraw(request_a, scenario.ctx()));
+
+        // User receives the full amount minus the 2-unit shortfall; tx does not revert.
+        assert_eq(coin.value(), 999_999_998);
+        assert_eq(state.total_coin_in(), 0);
+        assert_eq(protocol_a_adapter.balance.value(), 1);
+        assert_eq(protocol_b_adapter.balance.value(), 1);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_rebalance_withdraw_rebalance() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        assert_eq(allocation_a.value(), 500_000_000);
+        assert_eq(allocation_b.value(), 300_000_000);
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter.available.add(fixed18::u64_to_fixed18(500_000_000, 9));
+
+        protocol_b_adapter.available =
+            protocol_b_adapter.available.add(fixed18::u64_to_fixed18(300_000_000, 9));
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        requests.destroy_empty();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::zero(),
+            balance::create_for_testing(100_000_000),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::zero(),
+            balance::create_for_testing(500_000),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, requests) = state.withdraw(
+            sam_coin.split(100_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        assert_eq(requests.length(), 0);
+        assert_eq(coin.value(), 110_050_000);
+
+        requests.destroy_empty();
+
+        let from_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let to_protocols = vector[option::none(), option::none()];
+        let amounts = vector[131_500_000, 131_500_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let mut request_b = requests.pop_back();
+        let mut request_a = requests.pop_back();
+
+        let amount_b = request_b.amount();
+        let amount_a = request_a.amount();
+
+        request_b.fill(
+            protocol_b_adapter.balance.split(amount_b),
+            ProtocolB {},
+        );
+        request_a.fill(
+            protocol_a_adapter.balance.split(amount_a),
+            ProtocolA {},
+        );
+
+        state.reclaim_from_protocol(request_b);
+        state.reclaim_from_protocol(request_a);
+
+        assert_eq(state.balance(), 453_450_000);
+        assert_eq(state.deployed_liquidity().to_u64(9), 537_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 453_450_000);
+        assert_eq(state.total_coin_in(), 537_000_000 + 453_450_000);
+
+        requests.destroy_empty();
+        sam_coin.burn_for_testing();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EProtocolPaused, location = sam::state_inner)]
+fun test_protocol_paused() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        state.set_paused(true);
+
+        let coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        destroy(coin);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EZeroCoinValue, location = sam::state_inner)]
+fun test_withdraw_zero_value() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, requests) = state.withdraw(
+            coin::mint_for_testing(0, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_deposit_maximum_value() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let coin = state.deposit(
+            coin::mint_for_testing(18446744073709551614u64, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(coin.value(), 18446744073709551614u64);
+        assert_eq(state.balance(), 18446744073709551614u64);
+        assert_eq(state.available_liquidity().to_u64(9), 18446744073709551614u64);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 18446744073709551614u64);
+
+        coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_multiple_consecutive_deposits() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // First deposit
+        let coin1 = state.deposit(
+            coin::mint_for_testing(500_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(coin1.value(), 500_000_000);
+        assert_eq(state.balance(), 500_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 500_000_000);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 500_000_000);
+
+        // Second deposit
+        let coin2 = state.deposit(
+            coin::mint_for_testing(300_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(coin2.value(), 300_000_000);
+        assert_eq(state.balance(), 800_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 800_000_000);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 800_000_000);
+
+        // Third deposit
+        let coin3 = state.deposit(
+            coin::mint_for_testing(200_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(coin3.value(), 200_000_000);
+        assert_eq(state.balance(), 1_000_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 1_000_000_000);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 1_000_000_000);
+
+        coin1.burn_for_testing();
+        coin2.burn_for_testing();
+        coin3.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EProtocolPaused, location = sam::state_inner)]
+fun test_withdraw_when_paused() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        state.set_paused(true);
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+        let (coin, requests) = state.withdraw(
+            sam_coin.split(500_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EInsufficientLiquidity, location = sam::state_inner)]
+fun test_withdraw_insufficient_liquidity() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 500_000_000];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+        let (coin, requests) = state.withdraw(
+            sam_coin.split(1_000_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        destroy(requests);
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_partial_withdrawal() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+        let (coin, requests) = state.withdraw(
+            sam_coin.split(300_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        assert_eq(coin.value(), 300_000_000);
+        assert_eq(state.balance(), 700_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 700_000_000);
+        assert_eq(state.total_coin_in(), 700_000_000);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_full_withdrawal() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        assert_eq(coin.value(), 1_000_000_000);
+        assert_eq(state.balance(), 0);
+        assert_eq(state.available_liquidity().to_u64(9), 0);
+        assert_eq(state.total_coin_in(), 0);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = errors::ERebalanceWitnessMismatch,
+        location = sam::state_inner,
+    ),
+]
+fun test_rebalance_invalid_protocol() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolC>()),
+            option::some(type_name::get<ProtocolA>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EProtocolPaused, location = sam::state_inner)]
+fun test_rebalance_when_paused() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        state.set_paused(true);
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EZeroCoinValue, location = sam::state_inner)]
+fun test_rebalance_zero_amounts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[0, 0];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_rebalance_maximum_amounts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(18446744073709551614u64, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[9223372036854775807u64, 9223372036854775807u64];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        assert_eq(allocation_a.value(), 9223372036854775807u64);
+        assert_eq(allocation_b.value(), 9223372036854775807u64);
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter.available.add(fixed18::u64_to_fixed18(9223372036854775807u64, 9));
+
+        protocol_b_adapter.available =
+            protocol_b_adapter.available.add(fixed18::u64_to_fixed18(9223372036854775807u64, 9));
+
+        requests.destroy_empty();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_fee_collection_during_operations() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // Set up fees
+        state.update_deposit_fee(100); // 1% deposit fee
+        state.update_withdraw_fee(200); // 2% withdraw fee
+        state.update_protocol_fee(50); // 0.5% protocol fee
+
+        // Test deposit fee collection
+        let deposit_amount = 1_000_000_000;
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(deposit_amount, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Expected deposit fee: 1_000_000_000 * 1% = 10_000_000
+        assert_eq(state.fees().deposit(), 10_000_000);
+
+        // Test rebalance fee collection
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+
+        // Test protocol fee collection
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::zero(),
+            balance::create_for_testing(0),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::zero(),
+            balance::create_for_testing(0),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        assert_eq(state.fees().protocol(), 0);
+
+        // Test withdraw fee collection
+        let (coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        let mut request_b = requests.pop_back();
+        let mut request_a = requests.pop_back();
+
+        request_a.fill(balance::create_for_testing(500_000_000), ProtocolA {});
+        request_b.fill(balance::create_for_testing(300_000_000), ProtocolB {});
+
+        let coin_in_a = state.consume_withdraw(request_a, scenario.ctx());
+        let coin_in_b = state.consume_withdraw(request_b, scenario.ctx());
+
+        coin_in_a.destroy_for_testing();
+        coin_in_b.destroy_for_testing();
+
+        // Expected withdraw fee: 2% of 990_000_000 = 19_800_000
+        assert_eq(state.fees().withdraw(), 19_800_000);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_fee_withdrawal() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // Set up fees
+        state.update_deposit_fee(100); // 1% deposit fee
+        state.update_withdraw_fee(200); // 2% withdraw fee
+        state.update_protocol_fee(50); // 0.5% protocol fee
+
+        // Collect some fees
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Expected deposit fee: 1_000_000_000 * 1% = 10_000_000
+        assert_eq(state.fees().deposit(), 10_000_000);
+
+        // Withdraw deposit fees
+        let deposit_fees = state.mut_fees().withdraw_deposit();
+        assert_eq(deposit_fees.value(), 10_000_000);
+        assert_eq(state.fees().deposit(), 0);
+
+        // Test protocol fee withdrawal
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::zero(),
+            balance::create_for_testing(100_000),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::zero(),
+            balance::create_for_testing(50_000),
+        );
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        // Expected protocol fee: 150_000 * 0.5% = 750
+        assert_eq(state.fees().protocol(), 750);
+
+        // Withdraw protocol fees
+        let protocol_fees = state.mut_fees().withdraw_protocol();
+        assert_eq(protocol_fees.value(), 750);
+        assert_eq(state.fees().protocol(), 0);
+
+        // Test withdraw fee withdrawal
+        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        // Expected withdraw fee
+        assert_eq(state.fees().withdraw(), 19_802_985);
+
+        // Withdraw withdraw fees
+        let withdraw_fees = state.mut_fees().withdraw_withdraw();
+        assert_eq(withdraw_fees.value(), 19_802_985);
+        assert_eq(state.fees().withdraw(), 0);
+
+        // Test withdrawing all fees at once
+        let sam_coin2 = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Expected deposit fee: 1_000_000_000 * 1% = 10_000_000
+        assert_eq(state.fees().deposit(), 10_000_000);
+
+        let all_fees = state.mut_fees().withdraw_all();
+        assert_eq(all_fees.value(), 10_000_000);
+        assert_eq(state.fees().deposit(), 0);
+        assert_eq(state.fees().withdraw(), 0);
+        assert_eq(state.fees().protocol(), 0);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+        sam_coin2.burn_for_testing();
+        deposit_fees.destroy_for_testing();
+        protocol_fees.destroy_for_testing();
+        withdraw_fees.destroy_for_testing();
+        all_fees.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[
+    test,
+    expected_failure(
+        abort_code = errors::ERebalanceWitnessMismatch,
+        location = sam::state_inner,
+    ),
+]
+fun test_operations_with_unregistered_protocol() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // Try to perform operations with ProtocolC which is not registered
+        let from_protocols = vector[option::none()];
+        let to_protocols = vector[option::some(type_name::get<ProtocolC>())];
+        let amounts = vector[500_000_000];
+
+        let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        destroy(requests);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_state_updates_after_multiple_operations() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        // Initial deposit
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(state.balance(), 1_000_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 1_000_000_000);
+        assert_eq(state.deployed_liquidity(), fixed18::zero());
+        assert_eq(state.total_coin_in(), 1_000_000_000);
+
+        // First rebalance
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        requests.destroy_empty();
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        assert_eq(state.balance(), 200_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 200_000_000);
+        assert_eq(state.deployed_liquidity().to_u64(9), 800_000_000);
+        assert_eq(state.total_coin_in(), 1_000_000_000);
+
+        // Second deposit
+        let sam_coin2 = state.deposit(
+            coin::mint_for_testing(500_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        assert_eq(state.balance(), 700_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 700_000_000);
+        assert_eq(state.deployed_liquidity().to_u64(9), 800_000_000);
+        assert_eq(state.total_coin_in(), 1_500_000_000);
+
+        // Second rebalance
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[300_000_000, 200_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        requests.destroy_empty();
+
+        assert_eq(state.balance(), 200_000_000);
+        assert_eq(state.available_liquidity().to_u64(9), 200_000_000);
+        assert_eq(state.deployed_liquidity().to_u64(9), 1_300_000_000);
+        assert_eq(state.total_coin_in(), 1_500_000_000);
+
+        // Partial withdrawal
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::u64_to_fixed18(800_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+        let (coin, requests) = state.withdraw(
+            sam_coin.split(500_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        assert_eq(state.balance(), 0);
+        assert_eq(state.available_liquidity().to_u64(9), 0);
+        assert_eq(state.deployed_liquidity().to_u64(9), 1_000_000_000);
+        assert_eq(state.total_coin_in(), 1_000_000_000);
+
+        destroy(requests);
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+        sam_coin2.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+macro fun tx($dapp: &mut Dapp, $f: |&SamStateV1<BTC, SAM_BTC>, &Scenario|) {
+    let dapp = $dapp;
+
+    let state = dapp.state.extract();
+    let scenario = dapp.scenario.extract();
+
+    $f(&state, &scenario);
+
+    dapp.state.fill(state);
+    dapp.scenario.fill(scenario);
+}
+
+fun deploy(): Dapp {
+    let mut scenario = ts::begin(ADMIN);
+
+    sam_btc::init_for_test(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+
+    let coin_metadata = scenario.take_shared<CoinMetadata<SAM_BTC>>();
+    let treasury_cap = scenario.take_from_address<TreasuryCap<SAM_BTC>>(ADMIN);
+
+    let state = state_inner::new<BTC, SAM_BTC>(treasury_cap, &coin_metadata, scenario.ctx());
+
+    destroy(coin_metadata);
+
+    Dapp {
+        scenario: option::some(scenario),
+        state: option::some(state),
+    }
+}
+
+fun end(dapp: Dapp) {
+    destroy(dapp);
+}
+
+macro fun tx_with_adapters(
+    $dapp: &mut DappWithAdapters,
+    $f: |
+        &mut SamStateV1<BTC, SAM_BTC>,
+        &mut ProtocolAAdapter,
+        &mut ProtocolBAdapter,
+        &mut Scenario,
+    |,
+) {
+    let dapp = $dapp;
+
+    let mut state = dapp.state.extract();
+    let mut scenario = dapp.scenario.extract();
+    let mut protocol_a_adapter = dapp.protocol_a_adapter.extract();
+    let mut protocol_b_adapter = dapp.protocol_b_adapter.extract();
+
+    $f(&mut state, &mut protocol_a_adapter, &mut protocol_b_adapter, &mut scenario);
+
+    dapp.state.fill(state);
+    dapp.scenario.fill(scenario);
+    dapp.protocol_a_adapter.fill(protocol_a_adapter);
+    dapp.protocol_b_adapter.fill(protocol_b_adapter);
+}
+
+fun deploy_with_adapters(): DappWithAdapters {
+    let mut scenario = ts::begin(ADMIN);
+
+    sam_btc::init_for_test(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+
+    let coin_metadata = scenario.take_shared<CoinMetadata<SAM_BTC>>();
+    let treasury_cap = scenario.take_from_address<TreasuryCap<SAM_BTC>>(ADMIN);
+
+    let mut state = state_inner::new<BTC, SAM_BTC>(treasury_cap, &coin_metadata, scenario.ctx());
+
+    destroy(coin_metadata);
+
+    state.mut_registry().add<ProtocolA>();
+    state.mut_registry().add<ProtocolB>();
+
+    let protocol_a_adapter = ProtocolAAdapter {
+        id: object::new(scenario.ctx()),
+        balance: balance::zero(),
+        apr: fixed18::zero(),
+        available: fixed18::zero(),
+    };
+
+    let protocol_b_adapter = ProtocolBAdapter {
+        id: object::new(scenario.ctx()),
+        balance: balance::zero(),
+        apr: fixed18::zero(),
+        available: fixed18::zero(),
+    };
+
+    DappWithAdapters {
+        scenario: option::some(scenario),
+        state: option::some(state),
+        protocol_a_adapter: option::some(protocol_a_adapter),
+        protocol_b_adapter: option::some(protocol_b_adapter),
+    }
+}
+
+fun end_with_adapters(dapp: DappWithAdapters) {
+    destroy(dapp);
+}
