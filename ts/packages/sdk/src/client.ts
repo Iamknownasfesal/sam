@@ -1,5 +1,5 @@
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
-import { Transaction, type TransactionObjectArgument } from '@mysten/sui/transactions';
+import { Transaction, coinWithBalance, type TransactionObjectArgument } from '@mysten/sui/transactions';
 import { CONFIGS, getVault, type Network, type SamConfig, type VaultConfig } from './config.js';
 import { fixed18ToNumber, parseFixed18 } from './fixed18.js';
 import type {
@@ -9,7 +9,7 @@ import type {
   VaultInfo,
   VaultState,
 } from './types.js';
-import * as single from './generated/samsingle/single.js';
+import * as flow from './flow.js';
 
 const BPS_BASE = 10_000;
 
@@ -108,6 +108,7 @@ export class SamClient {
     const ids = [
       { protocol: 'scallop' as const, adapterId: vault.adapters.scallop },
       { protocol: 'suilend' as const, adapterId: vault.adapters.suilend },
+      { protocol: 'navi' as const, adapterId: vault.adapters.navi },
     ];
     const objs = await this.sui.multiGetObjects({
       ids: ids.map((i) => i.adapterId),
@@ -186,73 +187,65 @@ export class SamClient {
 
   // --- Transaction builders ------------------------------------------------
 
-  private typeArgs(vault: VaultConfig): [string, string] {
-    return [vault.scallop.poolType, vault.suilend.poolType];
-  }
-
   /**
-   * Buy samCoin with `coinIn` (a coin argument of the underlying type). Returns the
-   * minted samCoin as a transaction result you can transfer or chain.
+   * Buy samCoin with `coinIn` (a coin argument of the underlying type), deploying it across all three
+   * protocols in the same transaction. Returns the minted samCoin.
    */
   buyWithCoin(tx: Transaction, id: string, coinIn: TransactionObjectArgument): TransactionObjectArgument {
     const vault = this.vault(id);
-    return tx.add(
-      single.deposit({
-        package: this.config.packages.single,
-        typeArguments: this.typeArgs(vault),
-        arguments: {
-          state: vault.state,
-          coinIn,
-          scallopAdapter: vault.adapters.scallop,
-          suilendAdapter: vault.adapters.suilend,
-          market: vault.scallop.market,
-          scaVersion: vault.scallop.version,
-          lendingMarket: vault.suilend.lendingMarket,
-          av: this.config.allowedVersions,
-        },
-      }),
-    );
+    const c = this.config;
+    const avs = flow.allowedVersions(tx, c);
+    const ptr = flow.newRequest(tx, c, vault, avs);
+    flow.approve(tx, c, vault, ptr, avs);
+    const [sam, requests] = tx.moveCall({
+      target: `${c.packages.sam}::state::deposit_and_rebalance`,
+      typeArguments: [vault.coinType, vault.samCoinType],
+      arguments: [tx.object(vault.state), coinIn, ptr, avs],
+    });
+    flow.allocate(tx, c, vault, requests!, avs);
+    return sam!;
   }
 
   /** Redeem `samCoin` (a coin argument) back to the underlying. Returns the underlying coin. */
   redeemCoin(tx: Transaction, id: string, samCoin: TransactionObjectArgument): TransactionObjectArgument {
     const vault = this.vault(id);
-    return tx.add(
-      single.withdraw({
-        package: this.config.packages.single,
-        typeArguments: this.typeArgs(vault),
-        arguments: {
-          state: vault.state,
-          samCoin,
-          scallopAdapter: vault.adapters.scallop,
-          suilendAdapter: vault.adapters.suilend,
-          market: vault.scallop.market,
-          scaVersion: vault.scallop.version,
-          lendingMarket: vault.suilend.lendingMarket,
-          av: this.config.allowedVersions,
-        },
-      }),
-    );
+    const c = this.config;
+    const avs = flow.allowedVersions(tx, c);
+    const ptr = flow.newRequest(tx, c, vault, avs);
+    flow.approve(tx, c, vault, ptr, avs);
+    const [balance, requests] = tx.moveCall({
+      target: `${c.packages.sam}::state::withdraw`,
+      typeArguments: [vault.coinType, vault.samCoinType],
+      arguments: [tx.object(vault.state), samCoin, ptr, avs],
+    });
+    const filled = flow.fill(tx, c, vault, requests!, avs);
+    const coin = tx.moveCall({
+      target: `${c.packages.sam}::state::consume_withdraw_request`,
+      typeArguments: [vault.coinType, vault.samCoinType],
+      arguments: [tx.object(vault.state), filled, avs],
+    });
+    const fromBalance = tx.moveCall({
+      target: '0x2::coin::from_balance',
+      typeArguments: [vault.coinType],
+      arguments: [balance!],
+    });
+    tx.mergeCoins(fromBalance, [coin]);
+    return fromBalance;
   }
 
-  /** Permissionless rebalance: distribute idle across protocols by score = apr x depth. */
+  /** Permissionless rebalance: harvest + deploy idle across all three protocols by learned APR. */
   rebalance(tx: Transaction, id: string): void {
     const vault = this.vault(id);
-    tx.add(
-      single.rebalance({
-        package: this.config.packages.single,
-        typeArguments: this.typeArgs(vault),
-        arguments: {
-          state: vault.state,
-          scallopAdapter: vault.adapters.scallop,
-          suilendAdapter: vault.adapters.suilend,
-          market: vault.scallop.market,
-          scaVersion: vault.scallop.version,
-          lendingMarket: vault.suilend.lendingMarket,
-          av: this.config.allowedVersions,
-        },
-      }),
-    );
+    const c = this.config;
+    const avs = flow.allowedVersions(tx, c);
+    const ptr = flow.newRequest(tx, c, vault, avs);
+    flow.approve(tx, c, vault, ptr, avs);
+    const requests = tx.moveCall({
+      target: `${c.packages.sam}::state::rebalance_optimal`,
+      typeArguments: [vault.coinType, vault.samCoinType],
+      arguments: [tx.object(vault.state), ptr, avs],
+    });
+    flow.allocate(tx, c, vault, requests, avs);
   }
 
   /**
@@ -263,26 +256,29 @@ export class SamClient {
     const vault = this.vault(id);
     const tx = new Transaction();
     tx.setSenderIfNotSet(sender);
-    const isSui = vault.coinType === '0x2::sui::SUI';
-    const coinIn = isSui
-      ? tx.splitCoins(tx.gas, [amount])[0]!
-      : (() => {
-          throw new Error('Non-SUI vaults require a coin input; use buyWithCoin with a selected coin');
-        })();
+    // Resolves the input coin at build time: the gas coin for SUI, or the sender's own coins
+    // (merged/split) for any other underlying (e.g. USDC).
+    const coinIn = coinWithBalance({ type: vault.coinType, balance: amount });
     const sam = this.buyWithCoin(tx, id, coinIn);
     tx.transferObjects([sam], sender);
     return tx;
   }
 
   /** Build a complete redeem transaction from explicit samCoin object ids. */
-  buildRedeemTx(id: string, samCoinIds: string[], sender: string): Transaction {
+  /**
+   * Build a redeem transaction. If `amount` (samCoin base units) is given, only that amount is split
+   * off the merged samCoin balance and redeemed - the remainder stays in the sender's wallet. If
+   * omitted, the entire balance is redeemed.
+   */
+  buildRedeemTx(id: string, samCoinIds: string[], sender: string, amount?: bigint): Transaction {
     const tx = new Transaction();
     tx.setSenderIfNotSet(sender);
     const [primary, ...rest] = samCoinIds;
     if (!primary) throw new Error('no samCoin provided');
     const coin = tx.object(primary);
     if (rest.length) tx.mergeCoins(coin, rest.map((r) => tx.object(r)));
-    const out = this.redeemCoin(tx, id, coin);
+    const toRedeem = amount != null ? tx.splitCoins(coin, [amount])[0]! : coin;
+    const out = this.redeemCoin(tx, id, toRedeem);
     tx.transferObjects([out], sender);
     return tx;
   }

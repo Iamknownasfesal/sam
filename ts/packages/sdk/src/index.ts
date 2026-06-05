@@ -7,9 +7,7 @@ export {
   type Network,
   type SamConfig,
   type VaultConfig,
-  type ScallopRefs,
-  type SuilendRefs,
+  type NaviRefs,
 } from './config.js';
 export * from './types.js';
 export { FIXED18_BASE, fixed18ToNumber, parseFixed18 } from './fixed18.js';
-export * as single from './generated/samsingle/single.js';

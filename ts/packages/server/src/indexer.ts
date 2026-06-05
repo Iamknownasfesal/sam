@@ -1,13 +1,14 @@
 import type { SamClient } from '@sam/sdk';
 import { IndexerDb, type Snapshot } from './db.js';
 import type { PriceProvider } from './prices.js';
+import type { ProtocolRates } from './rates.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 export interface ApyStats {
-  /** Latest on-chain blended APR (instantaneous), 0..1. */
+  /** Forward APY: blend of protocols' current supply rates by allocation, 0..1. */
   current: number;
-  /** Realized APY over the trailing windows, derived from share-price growth, 0..1. */
+  /** Realized APY over the trailing windows from share-price growth; falls back to forward, 0..1. */
   d7: number;
   d14: number;
   d30: number;
@@ -20,7 +21,18 @@ export class Indexer {
     private sam: SamClient,
     private db: IndexerDb,
     private prices: PriceProvider,
+    private rates?: ProtocolRates,
   ) {}
+
+  /** Forward APY = each protocol's supply rate weighted by its share of the vault total. */
+  async forwardApy(vaultId: string): Promise<number> {
+    if (!this.rates) return 0;
+    const info = await this.sam.getVaultInfo(vaultId);
+    const vault = this.sam.vaults().find((v) => v.id === vaultId);
+    const rates = await this.rates.forVault(symbolOf(info.coinType, vault?.symbol ?? info.symbol));
+    const total = Number(info.totalCoinIn) || 1;
+    return info.allocations.reduce((a, x) => a + (Number(x.amount) / total) * (rates[x.protocol] || x.apr), 0);
+  }
 
   /** Take one snapshot per configured vault. */
   async snapshot(now = Date.now()): Promise<Snapshot[]> {
@@ -32,6 +44,8 @@ export class Indexer {
         const scale = 10 ** vault.decimals;
         const samUsd = underlyingUsd * info.coinInPerSam;
         const tvlUsd = (Number(info.totalCoinIn) / scale) * underlyingUsd;
+        // Store the forward APY (offered rate) per snapshot so the historical-APY chart is meaningful.
+        const forwardApy = this.rates ? await this.forwardApy(vault.id) : info.blendedApr;
         const snap: Snapshot = {
           vaultId: vault.id,
           ts: now,
@@ -40,7 +54,7 @@ export class Indexer {
           underlyingUsd,
           samUsd,
           tvlUsd,
-          blendedApr: info.blendedApr,
+          blendedApr: forwardApy,
           allocations: JSON.stringify(
             info.allocations.map((a) => ({
               protocol: a.protocol,
@@ -59,25 +73,46 @@ export class Indexer {
     return out;
   }
 
-  /** Realized APY over a trailing window from share-price growth. */
-  apyOverWindow(vaultId: string, windowMs: number, now = Date.now()): number {
+  /** Realized APY over a trailing window from share-price growth, or null when the window has no data. */
+  apyOverWindow(vaultId: string, windowMs: number, now = Date.now()): number | null {
     const latest = this.db.latest(vaultId);
-    if (!latest) return 0;
+    if (!latest) return null;
     const past = this.db.atOrBefore(vaultId, now - windowMs);
-    if (!past || past.ts === latest.ts) return 0;
+    if (!past || past.ts === latest.ts) return null;
     const elapsed = latest.ts - past.ts;
-    if (elapsed <= 0 || past.coinInPerSam <= 0) return 0;
+    if (elapsed <= 0 || past.coinInPerSam <= 0) return null;
     const growth = latest.coinInPerSam / past.coinInPerSam;
     return Math.pow(growth, YEAR_MS / elapsed) - 1;
   }
 
-  apyStats(vaultId: string, currentBlendedApr: number): ApyStats {
+  /**
+   * "Current" realized APY: share-price growth over the largest available trailing window, capped at
+   * 7 days. This is the actual yield to holders (the on-chain instantaneous APR is a separate routing
+   * signal and is not used for display).
+   */
+  currentApy(vaultId: string, now = Date.now()): number {
+    const first = this.db.earliest(vaultId);
+    if (!first) return 0;
+    const window = Math.min(now - first.ts, 7 * 24 * 60 * 60 * 1000);
+    return this.apyOverWindow(vaultId, window, now) ?? 0;
+  }
+
+  /**
+   * APY stats for display. `current` is the forward (offered) APY; the trailing windows are the
+   * REALIZED share-price APY over that window, falling back to the realized rate over all available
+   * history when the full window hasn't elapsed yet (so they reflect actual performance, not the
+   * forward rate - and diverge from `current` and from each other as history accumulates).
+   */
+  apyStats(vaultId: string, forwardApy: number): ApyStats {
     const day = 24 * 60 * 60 * 1000;
+    // Realized over all available history; when there's none yet (fresh vault/DB), use the forward
+    // (offered) rate as the estimate so the windows never show a misleading 0.
+    const baseline = this.currentApy(vaultId) || forwardApy;
     return {
-      current: currentBlendedApr,
-      d7: this.apyOverWindow(vaultId, 7 * day),
-      d14: this.apyOverWindow(vaultId, 14 * day),
-      d30: this.apyOverWindow(vaultId, 30 * day),
+      current: forwardApy,
+      d7: this.apyOverWindow(vaultId, 7 * day) ?? baseline,
+      d14: this.apyOverWindow(vaultId, 14 * day) ?? baseline,
+      d30: this.apyOverWindow(vaultId, 30 * day) ?? baseline,
     };
   }
 

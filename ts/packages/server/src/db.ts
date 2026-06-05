@@ -69,6 +69,14 @@ export class IndexerDb {
     return row ? rowToSnapshot(row) : null;
   }
 
+  /** Earliest snapshot for a vault. */
+  earliest(vaultId: string): Snapshot | null {
+    const row = this.db
+      .query(`SELECT * FROM snapshots WHERE vault_id = $v ORDER BY ts ASC LIMIT 1`)
+      .get({ $v: vaultId }) as any;
+    return row ? rowToSnapshot(row) : null;
+  }
+
   /** First snapshot at or before `ts` (for windowed APY). */
   atOrBefore(vaultId: string, ts: number): Snapshot | null {
     const row = this.db

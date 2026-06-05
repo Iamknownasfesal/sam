@@ -6,15 +6,17 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "keeper": "bun src/keeper-cli.ts",
     "indexer": "bun src/indexer-cli.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sam/sdk": "workspace:*",
-    "@mysten/sui": "^2.17.0",
-    "elysia": "^1.2.0",
+    "@cetusprotocol/aggregator-sdk": "^1.5.5",
     "@elysiajs/cors": "^1.2.0",
-    "@elysiajs/swagger": "^1.2.0"
+    "@elysiajs/swagger": "^1.2.0",
+    "@mysten/sui": "^2.17.0",
+    "@sam/sdk": "workspace:*",
+    "elysia": "^1.2.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

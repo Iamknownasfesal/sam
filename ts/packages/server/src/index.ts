@@ -6,23 +6,54 @@ import { config } from './config.js';
 import { IndexerDb } from './db.js';
 import { PythPriceProvider } from './prices.js';
 import { Indexer, symbolOf } from './indexer.js';
+import { Keeper, loadKeeperSigner } from './keeper.js';
+import { ProtocolRates } from './rates.js';
 
 const sam = new SamClient({ network: config.network });
 const db = new IndexerDb(config.dbPath);
 const prices = new PythPriceProvider();
-const indexer = new Indexer(sam, db, prices);
+const protocolRates = new ProtocolRates();
+const indexer = new Indexer(sam, db, prices, protocolRates);
 
 if (config.runIndexer) indexer.start(config.pollIntervalMs);
+
+let keeper: Keeper | null = null;
+if (config.runKeeper) {
+  const signer = loadKeeperSigner();
+  if (signer) {
+    keeper = new Keeper(sam, sam.sui, signer);
+    keeper.start(config.keeperIntervalMs);
+  } else {
+    console.error('[keeper] SAM_RUN_KEEPER=true but no signer (set SAM_KEEPER_SECRET or a keystore)');
+  }
+}
 
 // --- serializers ----------------------------------------------------------
 
 async function vaultSummary(id: string) {
   const info = await sam.getVaultInfo(id);
   const latest = db.latest(id);
-  const apy = indexer.apyStats(id, info.blendedApr);
   const underlyingUsd = await prices.usd(symbolOf(info.coinType, info.symbol));
   const scale = 10 ** info.decimals;
   const samUsd = underlyingUsd * info.coinInPerSam;
+
+  // Forward APY = each deployed protocol's current supply rate (for THIS vault's underlying asset)
+  // weighted by its share of the vault total (idle earns 0). This is the "what you'll earn" headline;
+  // trailing windows are realized.
+  const rates = await protocolRates.forVault(symbolOf(info.coinType, info.symbol));
+  const total = Number(info.totalCoinIn) || 1;
+  // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend), use the adapter's
+  // own on-chain learned APR (also per-asset) so the two vaults never share a number.
+  const rateFor = (a: { protocol: string; apr: number }) => rates[a.protocol] || a.apr;
+  const grossForwardApy = info.allocations.reduce(
+    (acc, x) => acc + (Number(x.amount) / total) * rateFor(x),
+    0,
+  );
+  // The performance fee is taken from yield, so the headline shown to users is net of it. Trailing
+  // windows are already net (fees slow share-price growth), so only the forward projection is haircut.
+  const forwardApy = grossForwardApy * (1 - info.fees.protocolBps / 10_000);
+  const apy = indexer.apyStats(id, forwardApy);
+
   return {
     id: info.vaultId,
     symbol: info.symbol,
@@ -31,21 +62,26 @@ async function vaultSummary(id: string) {
     decimals: info.decimals,
     paused: info.paused,
     priceUsd: samUsd,
+    /** samCoin price denominated in the underlying (e.g. 1 samSUI = X SUI). */
     sharePrice: info.coinInPerSam,
     totalCoinIn: info.totalCoinIn.toString(),
     tvl: Number(info.totalCoinIn) / scale,
     tvlUsd: (Number(info.totalCoinIn) / scale) * underlyingUsd,
+    // Headline = forward; trailing windows = realized share-price perf (fallback to forward).
     apy,
-    blendedApr: info.blendedApr,
+    realizedApy: indexer.currentApy(id),
     fees: info.fees,
     protocolCount: info.allocations.length,
     yieldSources: info.allocations.map((a) => a.protocol),
+    // Bonus reward emissions the vault harvests on top of the base supply yield. Suilend's USDC
+    // reserve pays SpringSUI (a SUI LST), claimed and swapped to the underlying - surfaced as SUI.
+    rewards: sam.vaults().find((v) => v.id === id)?.suilend.rewards ? ['SUI'] : [],
     allocations: info.allocations.map((a) => ({
       protocol: a.protocol,
       adapterId: a.adapterId,
       amount: a.amount.toString(),
       allocation: a.allocation,
-      apr: a.apr,
+      apr: rateFor(a),
     })),
     updatedAt: latest?.ts ?? Date.now(),
   };
@@ -53,14 +89,65 @@ async function vaultSummary(id: string) {
 
 // --- app ------------------------------------------------------------------
 
+// In-memory fixed-window rate limiter for the tx-building endpoints (per IP).
+const hits = new Map<string, { n: number; reset: number }>();
+function rateLimited(ip: string): boolean {
+  if (config.rateLimitMax <= 0) return false;
+  const now = Date.now();
+  const e = hits.get(ip);
+  if (!e || e.reset < now) {
+    hits.set(ip, { n: 1, reset: now + config.rateLimitWindowMs });
+    return false;
+  }
+  e.n += 1;
+  return e.n > config.rateLimitMax;
+}
+
 const app = new Elysia()
-  .use(cors())
+  .use(cors({ origin: config.corsOrigin }))
   .use(swagger({ path: '/docs', documentation: { info: { title: 'SAM API', version: '0.1.0' } } }))
   .onError(({ error, code, set }) => {
     set.status = code === 'NOT_FOUND' ? 404 : 500;
     return { error: error instanceof Error ? error.message : String(error) };
   })
+  .onBeforeHandle(({ request, path, set }) => {
+    if (!path.startsWith('/api/tx/')) return;
+    const ip =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    if (rateLimited(ip)) {
+      set.status = 429;
+      return { error: 'Rate limit exceeded' };
+    }
+  })
   .get('/health', () => ({ ok: true, network: config.network, indexer: config.runIndexer }))
+
+  // Operational status for monitoring: keeper health, signer gas, on-chain version registry.
+  .get('/status', async () => {
+    const ks = keeper?.getStatus() ?? null;
+    let gas: number | null = null;
+    let allowedVersions: string[] | null = null;
+    try {
+      if (ks) {
+        const b = await sam.sui.getBalance({ owner: ks.address, coinType: '0x2::sui::SUI' });
+        gas = Number(b.totalBalance) / 1e9;
+      }
+      const av = await sam.sui.getObject({ id: sam.config.allowedVersions, options: { showContent: true } });
+      const c = (av.data?.content as { fields?: { allowed_versions?: { fields?: { contents?: string[] } } } })?.fields;
+      allowedVersions = c?.allowed_versions?.fields?.contents ?? null;
+    } catch {
+      // best-effort; leave nulls
+    }
+    return {
+      ok: true,
+      network: config.network,
+      now: Date.now(),
+      keeper: ks ? { ...ks, gasSui: gas } : { running: false },
+      allowedVersions,
+      packages: sam.config.packages,
+    };
+  })
 
   // List every vault with live stats (EARN page / featured).
   .get('/api/vaults', async () => {
@@ -160,18 +247,25 @@ const app = new Elysia()
     { body: t.Object({ vaultId: t.String(), amount: t.String(), sender: t.String() }) },
   )
 
-  // Build an unsigned redeem transaction from explicit samCoin object ids.
+  // Build an unsigned redeem transaction. Redeems exactly `amount` samCoin base units (the rest stays
+  // in the wallet); omit `amount` to redeem the full balance. The sender's samCoin coins are resolved
+  // server-side.
   .post(
     '/api/tx/redeem',
     async ({ body }) => {
-      const tx = sam.buildRedeemTx(body.vaultId, body.samCoinIds, body.sender);
+      const vault = sam.vault(body.vaultId);
+      const coins = await sam.sui.getCoins({ owner: body.sender, coinType: vault.samCoinType });
+      const ids = coins.data.map((c) => c.coinObjectId);
+      if (!ids.length) throw new Error('no samCoin balance for sender');
+      const amount = body.amount != null ? BigInt(body.amount) : undefined;
+      const tx = sam.buildRedeemTx(body.vaultId, ids, body.sender, amount);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
     },
     {
       body: t.Object({
         vaultId: t.String(),
-        samCoinIds: t.Array(t.String()),
+        amount: t.Optional(t.String()),
         sender: t.String(),
       }),
     },

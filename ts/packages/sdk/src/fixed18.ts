@@ -1,4 +1,4 @@
-/** interest_math::fixed18 — fixed-point with 1e18 scale, stored as `{ value: u256 }`. */
+/** interest_math::fixed18 - fixed-point with 1e18 scale, stored as `{ value: u256 }`. */
 
 export const FIXED18_BASE = 1_000_000_000_000_000_000n;
 
