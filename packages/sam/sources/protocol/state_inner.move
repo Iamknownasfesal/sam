@@ -20,7 +20,8 @@ use sam::{
 use std::{type_name::{Self, TypeName}, u64::min as min_u64};
 use sui::{
     balance::{Self, Balance},
-    coin::{Self, CoinMetadata, TreasuryCap, Coin},
+    coin::{Self, TreasuryCap, Coin},
+    coin_registry::Currency,
     dynamic_field as df
 };
 
@@ -45,7 +46,7 @@ public struct AllocationConfig has copy, drop, store {
 public struct ConfigKey() has copy, drop, store;
 
 fun allocation_config<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): AllocationConfig {
-    if (df::exists_(&state.id, ConfigKey())) {
+    if (df::exists(&state.id, ConfigKey())) {
         *df::borrow(&state.id, ConfigKey())
     } else {
         AllocationConfig {
@@ -63,7 +64,7 @@ public(package) fun set_allocation_config<CoinIn, SamCoin>(
 ) {
     assert!(idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000, errors::invalid_allocation_config!());
     let cfg = AllocationConfig { idle_buffer_bps, max_exposure_bps };
-    if (df::exists_(&state.id, ConfigKey())) {
+    if (df::exists(&state.id, ConfigKey())) {
         *df::borrow_mut(&mut state.id, ConfigKey()) = cfg;
     } else {
         df::add(&mut state.id, ConfigKey(), cfg);
@@ -98,11 +99,11 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
 
 public(package) fun new<CoinIn, SamCoin>(
     treasury_cap: TreasuryCap<SamCoin>,
-    coin_metadata: &CoinMetadata<SamCoin>,
+    currency: &Currency<SamCoin>,
     ctx: &mut TxContext,
 ): SamStateV1<CoinIn, SamCoin> {
     let sam_treasury = sam_coin_treasury::new(treasury_cap, ctx);
-    let sam_metadata = sam_coin_metadata::new(coin_metadata);
+    let sam_metadata = sam_coin_metadata::new(currency);
     let registry = ptr::new(ctx);
 
     let state = SamStateV1<CoinIn, SamCoin> {
@@ -122,9 +123,9 @@ public(package) fun new<CoinIn, SamCoin>(
 
     events::new_state<CoinIn, SamCoin>(
         state.id.to_inner(),
-        coin_metadata.get_decimals(),
-        coin_metadata.get_name(),
-        coin_metadata.get_symbol(),
+        currency.decimals(),
+        currency.name(),
+        currency.symbol(),
     );
 
     state
@@ -446,10 +447,10 @@ public(package) fun record_point<CoinIn, SamCoin, Witness>(
     apr: Fixed18,
     depth: Fixed18,
 ) {
-    let key = PointKey(type_name::get<Witness>());
+    let key = PointKey(type_name::with_defining_ids<Witness>());
     let point = ptr::new_point(apr, depth);
 
-    if (df::exists_(&state.id, key)) {
+    if (df::exists(&state.id, key)) {
         *df::borrow_mut(&mut state.id, key) = point;
     } else {
         df::add(&mut state.id, key, point);
@@ -546,7 +547,7 @@ fun point_of<CoinIn, SamCoin>(
     witness: TypeName,
 ): (Fixed18, Fixed18) {
     let key = PointKey(witness);
-    if (df::exists_(&state.id, key)) {
+    if (df::exists(&state.id, key)) {
         let point: &ProtocolPoint = df::borrow(&state.id, key);
         (point.point_apr(), point.point_depth())
     } else {
@@ -742,12 +743,11 @@ public(package) fun get_treasury<CoinIn, SamCoin>(
     state.treasury.borrow()
 }
 
-public(package) fun update_coin_icon<CoinIn, SamCoin>(
-    state: &SamStateV1<CoinIn, SamCoin>,
-    metadata: &mut CoinMetadata<SamCoin>,
-    url: std::ascii::String,
+public(package) fun refresh_metadata<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    currency: &Currency<SamCoin>,
 ) {
-    coin::update_icon_url(state.treasury.borrow().inner(), metadata, url);
+    *state.metadata.borrow_mut() = sam_coin_metadata::new(currency);
 }
 
 public(package) fun get_metadata<CoinIn, SamCoin>(

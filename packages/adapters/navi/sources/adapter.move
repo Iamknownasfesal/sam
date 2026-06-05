@@ -159,7 +159,6 @@ public fun approve_protocol_request<CoinIn, SamCoin>(
         pool,
         incentive_v2,
         incentive_v3,
-        ctx,
     );
 
     record(self, state, storage, interest_balance, protocol_request, av, ctx);
@@ -240,7 +239,7 @@ public fun approve_protocol_request_sui<CoinIn, SamCoin>(
 }
 
 public fun witness_type<SamCoin>(): TypeName {
-    type_name::get<NaviWitness<SamCoin>>()
+    type_name::with_defining_ids<NaviWitness<SamCoin>>()
 }
 
 // === internals ===
@@ -281,7 +280,6 @@ fun redeem_growth<CoinIn, SamCoin>(
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-    ctx: &mut TxContext,
 ): Balance<CoinIn> {
     let growth = self.learn_and_growth(storage, pool, clock);
     if (growth == 0) {

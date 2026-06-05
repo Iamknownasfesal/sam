@@ -40,7 +40,7 @@ public(package) fun fill<CoinIn, Witness: drop>(
     );
 
     assert!(
-        request.from_witness.extract() == type_name::get<Witness>(),
+        request.from_witness.extract() == type_name::with_defining_ids<Witness>(),
         errors::rebalance_witness_mismatch!(),
     );
 
@@ -68,7 +68,7 @@ public(package) fun consume<CoinIn, Witness: drop>(
     let RebalanceRequest { from_balance, mut to_witness, .. } = request;
 
     assert!(
-        to_witness.extract() == type_name::get<Witness>(),
+        to_witness.extract() == type_name::with_defining_ids<Witness>(),
         errors::rebalance_witness_mismatch!(),
     );
 

@@ -604,8 +604,8 @@ fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
 
 /// Remove the accumulated buffer for `T` (zero if none) and join `incoming` into it.
 fun buffer_join_take<T>(id: &mut UID, incoming: Balance<T>): Balance<T> {
-    let key = RewardBufferKey { coin: type_name::get<T>() };
-    let mut buf = if (df::exists_(id, key)) {
+    let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
+    let mut buf = if (df::exists(id, key)) {
         df::remove<RewardBufferKey, Balance<T>>(id, key)
     } else {
         balance::zero<T>()
@@ -620,7 +620,7 @@ fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
         bal.destroy_zero();
         return
     };
-    df::add(id, RewardBufferKey { coin: type_name::get<T>() }, bal);
+    df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
 }
 
 /// Admin: set the minimum accumulated reward required before redeeming + swapping (LST route).
@@ -629,7 +629,7 @@ public fun set_min_reward_redeem<Pool, CoinIn, SamCoin>(
     value: u64,
     _: &AdminWitness<SAM>,
 ) {
-    if (df::exists_(&self.id, MinRewardRedeemKey {})) {
+    if (df::exists(&self.id, MinRewardRedeemKey {})) {
         df::remove<MinRewardRedeemKey, u64>(&mut self.id, MinRewardRedeemKey {});
     };
     df::add(&mut self.id, MinRewardRedeemKey {}, value);
@@ -637,7 +637,7 @@ public fun set_min_reward_redeem<Pool, CoinIn, SamCoin>(
 
 /// The configured minimum reward buffer, or `DEFAULT_MIN_REWARD_REDEEM` if never set.
 public fun min_reward_redeem(id: &UID): u64 {
-    if (df::exists_(id, MinRewardRedeemKey {})) {
+    if (df::exists(id, MinRewardRedeemKey {})) {
         *df::borrow<MinRewardRedeemKey, u64>(id, MinRewardRedeemKey {})
     } else {
         DEFAULT_MIN_REWARD_REDEEM
@@ -876,7 +876,7 @@ public fun approve_protocol_request_three_rewards<
 }
 
 public fun witness_type<SamCoin>(): TypeName {
-    type_name::get<SuilendWitness<SamCoin>>()
+    type_name::with_defining_ids<SuilendWitness<SamCoin>>()
 }
 
 // === Staked SUI reserve withdraw ===
@@ -974,7 +974,7 @@ fun withdraw_staked_sui_amount<Pool, SamCoin>(
 /// stays as vault yield). Sub-cToken dust (1 MIST when ctoken_ratio > 1) cannot mint a cToken, so it is
 /// returned to the caller rather than aborting the whole withdrawal.
 fun restake_excess<Pool, SamCoin>(
-    self: &SuilendAdapter<Pool, SUI, SamCoin>,
+    self: &mut SuilendAdapter<Pool, SUI, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     clock: &Clock,
     mut redeemed: Balance<SUI>,
@@ -992,7 +992,7 @@ fun restake_excess<Pool, SamCoin>(
     let mint_amount = decimal::from(excess_value).div(ctoken_ratio).floor();
 
     if (mint_amount == 0) {
-        transfer::public_transfer(excess.into_coin(ctx), ctx.sender());
+        buffer_put<SUI>(&mut self.id, excess);
         return redeemed
     };
 
@@ -1040,7 +1040,7 @@ fun swap_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Balance<CoinIn>, Balance<RewardCoin>) {
-    let reward_pool = *self.reward_pool_table.borrow(type_name::get<RewardCoin>());
+    let reward_pool = *self.reward_pool_table.borrow(type_name::with_defining_ids<RewardCoin>());
 
     assert!(reward_pool == object::id(pool));
 
@@ -1084,7 +1084,7 @@ fun claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
             &self.obligation_owner_cap,
             clock,
             self.reserve_array_index,
-            *self.reward_index_table.borrow(type_name::get<RewardCoin>()),
+            *self.reward_index_table.borrow(type_name::with_defining_ids<RewardCoin>()),
             true,
             ctx,
         )

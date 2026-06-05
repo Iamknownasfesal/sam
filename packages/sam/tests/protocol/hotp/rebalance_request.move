@@ -3,7 +3,8 @@ module sam::rbr_tests;
 
 use sam::{rbr, sam_errors as errors};
 use std::type_name;
-use sui::{balance, test_utils::{assert_eq, destroy}};
+use sui::balance;
+use std::unit_test::{assert_eq, destroy};
 
 #[test_only]
 public struct ProtocolA has drop {}
@@ -17,7 +18,7 @@ public struct CoinType {}
 #[test]
 fun test_new_request() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let deploy_request = rbr::new<CoinType>(
         coin_amount,
@@ -25,9 +26,9 @@ fun test_new_request() {
         option::some(protocol_a_type),
     );
 
-    assert_eq(deploy_request.amount(), coin_amount);
-    assert_eq(deploy_request.from_witness(), option::none());
-    assert_eq(deploy_request.to_witness(), option::some(protocol_a_type));
+    assert_eq!(deploy_request.amount(), coin_amount);
+    assert_eq!(deploy_request.from_witness(), option::none());
+    assert_eq!(deploy_request.to_witness(), option::some(protocol_a_type));
 
     destroy(deploy_request);
 
@@ -37,9 +38,9 @@ fun test_new_request() {
         option::none(),
     );
 
-    assert_eq(withdraw_request.amount(), coin_amount);
-    assert_eq(withdraw_request.from_witness(), option::some(protocol_a_type));
-    assert_eq(withdraw_request.to_witness(), option::none());
+    assert_eq!(withdraw_request.amount(), coin_amount);
+    assert_eq!(withdraw_request.from_witness(), option::some(protocol_a_type));
+    assert_eq!(withdraw_request.to_witness(), option::none());
 
     destroy(withdraw_request);
 
@@ -53,7 +54,7 @@ fun test_new_request() {
     idle_to_protocol.fill_idle(coin_balance);
 
     let deployed_balance = idle_to_protocol.consume(ProtocolA {});
-    assert_eq(deployed_balance.value(), coin_amount);
+    assert_eq!(deployed_balance.value(), coin_amount);
     deployed_balance.destroy_for_testing();
 
     let mut protocol_to_idle = rbr::new<CoinType>(
@@ -66,7 +67,7 @@ fun test_new_request() {
     protocol_to_idle.fill(coin_balance, ProtocolA {});
 
     let withdrawn_balance = protocol_to_idle.consume_idle();
-    assert_eq(withdrawn_balance.value(), coin_amount);
+    assert_eq!(withdrawn_balance.value(), coin_amount);
 
     withdrawn_balance.destroy_for_testing();
 }
@@ -74,7 +75,7 @@ fun test_new_request() {
 #[test, expected_failure(abort_code = errors::ERebalanceWitnessMismatch, location = sam::rbr)]
 fun test_witness_mismatch_fill() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut rebalance_request = rbr::new<CoinType>(
         coin_amount,
@@ -93,7 +94,7 @@ fun test_witness_mismatch_fill() {
 #[test, expected_failure(abort_code = errors::ERebalanceWitnessMismatch, location = sam::rbr)]
 fun test_witness_mismatch_consume() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut rebalance_request = rbr::new<CoinType>(
         coin_amount,
@@ -111,7 +112,7 @@ fun test_witness_mismatch_consume() {
 #[test, expected_failure(abort_code = errors::ECoinValueMismatch, location = sam::rbr)]
 fun test_coin_value_mismatch() {
     let request_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut rebalance_request = rbr::new<CoinType>(
         request_amount,

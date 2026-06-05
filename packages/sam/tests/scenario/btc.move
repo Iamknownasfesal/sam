@@ -1,34 +1,33 @@
 // Copyright (c) DEFI, LDA
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+#[test_only]
 module sam::btc;
 
-use sui::coin::create_currency;
+use std::string;
+use sui::coin_registry::{Self, Currency, MetadataCap};
+use sui::coin::TreasuryCap;
 
 // === Structs ===
 
 public struct BTC() has drop;
 
-// === Initializer ===
+// === Test Only Functions ===
 
-fun init(witness: BTC, ctx: &mut TxContext) {
-    let (treasury, metadata) = create_currency(
-        witness,
+public fun new_currency_for_test(
+    ctx: &mut TxContext,
+): (Currency<BTC>, TreasuryCap<BTC>, MetadataCap<BTC>) {
+    let (init, treasury_cap) = coin_registry::new_currency_with_otw(
+        BTC(),
         9,
-        b"BTC",
-        b"BTC",
-        b"BTC",
-        option::none(),
+        string::utf8(b"BTC"),
+        string::utf8(b"BTC"),
+        string::utf8(b"BTC"),
+        string::utf8(b""),
         ctx,
     );
 
-    transfer::public_transfer(treasury, ctx.sender());
-    transfer::public_share_object(metadata);
-}
+    let (currency, metadata_cap) = init.finalize_unwrap_for_testing(ctx);
 
-// === Test Only Functions ===
-
-#[test_only]
-public fun init_for_test(ctx: &mut TxContext) {
-    init(BTC(), ctx);
+    (currency, treasury_cap, metadata_cap)
 }

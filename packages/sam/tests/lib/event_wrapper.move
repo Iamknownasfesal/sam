@@ -2,7 +2,8 @@
 module sam::event_wrapper_tests;
 
 use sam::event_wrapper::emit_event;
-use sui::{test_scenario as ts, test_utils::assert_eq};
+use sui::test_scenario as ts;
+use std::unit_test::assert_eq;
 
 public struct A() has copy, drop;
 
@@ -15,7 +16,7 @@ fun test_emit_event() {
 
     let tx = scenario.next_tx(sender);
 
-    assert_eq(tx.num_user_events(), 1);
+    assert_eq!(tx.num_user_events(), 1);
 
     scenario.end();
 }

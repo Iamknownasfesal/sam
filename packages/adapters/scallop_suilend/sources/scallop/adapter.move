@@ -64,7 +64,7 @@ public fun withdraw_wdr<Pool, CoinIn, SamCoin>(
         balance_sheet_debt,
         balance_sheet_revenue,
         balance_sheet_market_coin_supply,
-    ) = market.vault().balance_sheets().borrow(type_name::get<CoinIn>()).balance_sheet();
+    ) = market.vault().balance_sheets().borrow(type_name::with_defining_ids<CoinIn>()).balance_sheet();
 
     let amount_to_redeem = u64::mul_div(
         amount,
@@ -117,7 +117,7 @@ public fun withdraw_rbr<Pool, CoinIn, SamCoin>(
         balance_sheet_debt,
         balance_sheet_revenue,
         balance_sheet_market_coin_supply,
-    ) = market.vault().balance_sheets().borrow(type_name::get<CoinIn>()).balance_sheet();
+    ) = market.vault().balance_sheets().borrow(type_name::with_defining_ids<CoinIn>()).balance_sheet();
 
     let amount_to_redeem = u64::mul_div(
         amount,
@@ -194,7 +194,7 @@ public fun approve_protocol_request<Pool, CoinIn, SamCoin>(
 
     let decimals = state.decimals();
     let available = self.get_available_liquidity(market, decimals);
-    let depth = reserve_depth<Pool, CoinIn, SamCoin>(market, decimals);
+    let depth = reserve_depth<CoinIn>(market, decimals);
     let apr = self.get_apr();
 
     state.approve_protocol_request(
@@ -210,18 +210,18 @@ public fun approve_protocol_request<Pool, CoinIn, SamCoin>(
     state.record_point(apr, depth, ScallopWitness<SamCoin>(), av);
 }
 
-fun reserve_depth<Pool, CoinIn, SamCoin>(market: &Market, decimals: u8): Fixed18 {
+fun reserve_depth<CoinIn>(market: &Market, decimals: u8): Fixed18 {
     let (cash, debt, revenue, _) = market
         .vault()
         .balance_sheets()
-        .borrow(type_name::get<CoinIn>())
+        .borrow(type_name::with_defining_ids<CoinIn>())
         .balance_sheet();
 
     fixed18::u64_to_fixed18(cash + debt - revenue, decimals)
 }
 
 public fun witness_type<SamCoin>(): TypeName {
-    type_name::get<ScallopWitness<SamCoin>>()
+    type_name::with_defining_ids<ScallopWitness<SamCoin>>()
 }
 
 /// Redeems only the interest earned from the market and returns the balance
@@ -239,7 +239,7 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
         balance_sheet_debt,
         balance_sheet_revenue,
         balance_sheet_market_coin_supply,
-    ) = market.vault().balance_sheets().borrow(type_name::get<CoinIn>()).balance_sheet();
+    ) = market.vault().balance_sheets().borrow(type_name::with_defining_ids<CoinIn>()).balance_sheet();
 
     let total_value = balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue;
 
@@ -292,7 +292,7 @@ fun get_available_liquidity<Pool, CoinIn, SamCoin>(
     let (balance_sheet_cash, balance_sheet_debt, balance_sheet_revenue, _) = market
         .vault()
         .balance_sheets()
-        .borrow(type_name::get<CoinIn>())
+        .borrow(type_name::with_defining_ids<CoinIn>())
         .balance_sheet();
 
     let available_liquidity = balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue;

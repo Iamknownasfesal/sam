@@ -55,11 +55,11 @@ public(package) fun new(ctx: &mut TxContext): ProtocolRegistry {
 }
 
 public(package) fun add<StructRule>(registry: &mut ProtocolRegistry) {
-    registry.protocols.insert(type_name::get<StructRule>());
+    registry.protocols.insert(type_name::with_defining_ids<StructRule>());
 }
 
 public(package) fun remove<StructRule>(registry: &mut ProtocolRegistry) {
-    registry.protocols.remove(&type_name::get<StructRule>());
+    registry.protocols.remove(&type_name::with_defining_ids<StructRule>());
 }
 
 public(package) fun request<CoinIn>(): ProtocolRequest<CoinIn> {
@@ -80,18 +80,18 @@ public(package) fun approve_request<CoinIn, ProtocolWitness: drop>(
     earnings: Balance<CoinIn>,
 ) {
     assert!(
-        registry.protocols.contains(&type_name::get<ProtocolWitness>()),
+        registry.protocols.contains(&type_name::with_defining_ids<ProtocolWitness>()),
         errors::protocol_approvals_mismatch!(),
     );
 
     request
         .approvals
         .insert(
-            type_name::get<ProtocolWitness>(),
+            type_name::with_defining_ids<ProtocolWitness>(),
             ProtocolLiquidity {
                 available,
                 apr,
-                type_name: type_name::get<ProtocolWitness>(),
+                type_name: type_name::with_defining_ids<ProtocolWitness>(),
             },
         );
 
@@ -114,7 +114,7 @@ public(package) fun consume<CoinIn>(
 // === Public View Functions ===
 
 public(package) fun contains<ProtocolWitness>(registry: &ProtocolRegistry): bool {
-    registry.protocols.contains(&type_name::get<ProtocolWitness>())
+    registry.protocols.contains(&type_name::with_defining_ids<ProtocolWitness>())
 }
 
 public(package) fun contains_type_name(registry: &ProtocolRegistry, type_name: TypeName): bool {
@@ -134,7 +134,7 @@ public(package) fun apr(liquidity: &ProtocolLiquidity): Fixed18 {
 }
 
 public(package) fun length(registry: &ProtocolRegistry): u64 {
-    registry.protocols.size()
+    registry.protocols.length()
 }
 
 public(package) fun get_all_type_names(registry: &ProtocolRegistry): vector<TypeName> {

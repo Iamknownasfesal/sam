@@ -39,7 +39,7 @@ public(package) fun fill<CoinIn, WithdrawRequestWitness: drop>(
     _: WithdrawRequestWitness,
 ) {
     assert!(
-        request.witness == type_name::get<WithdrawRequestWitness>(),
+        request.witness == type_name::with_defining_ids<WithdrawRequestWitness>(),
         errors::withdraw_witness_mismatch!(),
     );
 

@@ -21,11 +21,11 @@ public struct SyncKey() has copy, drop, store;
 public struct RatioKey() has copy, drop, store;
 
 public fun last_ratio(id: &UID): u256 {
-    if (df::exists_(id, RatioKey())) *df::borrow(id, RatioKey()) else 0
+    if (df::exists(id, RatioKey())) *df::borrow(id, RatioKey()) else 0
 }
 
 fun set_ratio(id: &mut UID, ratio: u256) {
-    if (df::exists_(id, RatioKey())) {
+    if (df::exists(id, RatioKey())) {
         *df::borrow_mut(id, RatioKey()) = ratio;
     } else {
         df::add(id, RatioKey(), ratio);
@@ -65,11 +65,11 @@ public fun update_apr_from_ratio(id: &mut UID, prev_apr: u256, current_ratio: u2
 }
 
 public fun last_sync_ms(id: &UID): u64 {
-    if (df::exists_(id, SyncKey())) *df::borrow(id, SyncKey()) else 0
+    if (df::exists(id, SyncKey())) *df::borrow(id, SyncKey()) else 0
 }
 
 public fun set_sync_ms(id: &mut UID, now_ms: u64) {
-    if (df::exists_(id, SyncKey())) {
+    if (df::exists(id, SyncKey())) {
         *df::borrow_mut(id, SyncKey()) = now_ms;
     } else {
         df::add(id, SyncKey(), now_ms);

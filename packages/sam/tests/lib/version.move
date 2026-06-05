@@ -5,7 +5,8 @@
 module sam::sam_allowed_versions_tests;
 
 use sam::{acl, sam::SAM, sam_allowed_versions::{Self, AV}, sam_errors as error};
-use sui::{test_scenario::{Self as ts, Scenario}, test_utils::{assert_eq, destroy}};
+use sui::test_scenario::{Self as ts, Scenario};
+use std::unit_test::{assert_eq, destroy};
 
 const ADMIN: address = @0x1;
 
@@ -19,7 +20,7 @@ fun test_init() {
     let mut dapp = deploy();
 
     dapp.tx!(|av, _| {
-        assert_eq(av.allowed_versions(), vector[2]);
+        assert_eq!(av.allowed_versions(), vector[2]);
     });
 
     dapp.end();
@@ -32,17 +33,17 @@ fun test_admin_functions() {
     dapp.tx!(|av, _| {
         let witness = acl::sign_in_for_test<SAM>();
 
-        assert_eq(av.allowed_versions(), vector[2]);
+        assert_eq!(av.allowed_versions(), vector[2]);
 
         av.add(&witness, 3);
 
         av.add(&witness, 4);
 
-        assert_eq(av.allowed_versions(), vector[2, 3, 4]);
+        assert_eq!(av.allowed_versions(), vector[2, 3, 4]);
 
         av.remove(&witness, 3);
 
-        assert_eq(av.allowed_versions(), vector[2, 4]);
+        assert_eq!(av.allowed_versions(), vector[2, 4]);
     });
 
     dapp.end();
@@ -88,7 +89,7 @@ fun test_outdated_package_version() {
 
         av.add(&witness, 3);
 
-        assert_eq(av.allowed_versions(), vector[3]);
+        assert_eq!(av.allowed_versions(), vector[3]);
 
         av.get_allowed_versions().assert_pkg_version();
     });

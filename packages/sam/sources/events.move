@@ -4,7 +4,7 @@
 module sam::sam_events;
 
 use sam::event_wrapper::emit_event;
-use std::{ascii::String as AsciiString, string::String, type_name::{Self, TypeName}};
+use std::{string::String, type_name::{Self, TypeName}};
 
 // === Structs ===
 
@@ -69,7 +69,7 @@ public struct NewState has copy, drop {
     sam_coin: TypeName,
     decimals: u8,
     name: String,
-    symbol: AsciiString,
+    symbol: String,
 }
 
 // === Package Functions ===
@@ -104,8 +104,8 @@ public(package) fun deposit<CoinIn, SamCoin>(
         coin_in_amount,
         sam_amount,
         sender,
-        coin_in: type_name::get<CoinIn>(),
-        sam_coin: type_name::get<SamCoin>(),
+        coin_in: type_name::with_defining_ids<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
     });
 }
 
@@ -123,8 +123,8 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         sam_amount,
         coin_in_amount,
         sender,
-        sam_coin: type_name::get<SamCoin>(),
-        coin_in: type_name::get<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
+        coin_in: type_name::with_defining_ids<CoinIn>(),
         protocols,
         protocol_amounts,
         direct_withdraw_amount,
@@ -142,8 +142,8 @@ public(package) fun protocol_withdraw<CoinIn, SamCoin>(
         fee_taken,
         coin_in_amount,
         sender,
-        sam_coin: type_name::get<SamCoin>(),
-        coin_in: type_name::get<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
+        coin_in: type_name::with_defining_ids<CoinIn>(),
         protocol,
         protocol_amount,
     });
@@ -153,7 +153,7 @@ public(package) fun earnings<CoinIn>(fee_taken: u64, earnings_value: u64) {
     emit_event(Earnings {
         fee_taken,
         earnings_value,
-        earnings_coin: type_name::get<CoinIn>(),
+        earnings_coin: type_name::with_defining_ids<CoinIn>(),
     });
 }
 
@@ -175,12 +175,12 @@ public(package) fun new_state<CoinIn, SamCoin>(
     id: ID,
     decimals: u8,
     name: String,
-    symbol: AsciiString,
+    symbol: String,
 ) {
     emit_event(NewState {
         id,
-        coin_in: type_name::get<CoinIn>(),
-        sam_coin: type_name::get<SamCoin>(),
+        coin_in: type_name::with_defining_ids<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
         decimals,
         name,
         symbol,

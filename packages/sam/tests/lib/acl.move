@@ -3,7 +3,8 @@ module sam::acl_tests;
 
 use sam::{acl::{Self, ACL, SuperAdmin}, sam_errors as errors};
 use std::u64;
-use sui::{test_scenario::{Self as ts, Scenario}, test_utils::{destroy, assert_eq}};
+use sui::test_scenario::{Self as ts, Scenario};
+use std::unit_test::{destroy, assert_eq};
 
 const ADMIN: address = @0xa11ce;
 const NEW_ADMIN: address = @0xdead;
@@ -23,9 +24,9 @@ fun test_new() {
     dapp.tx!(|acl, super_admin_option, _scenario| {
         let super_admin = super_admin_option.borrow();
 
-        assert_eq(acl.admins().size(), 0);
-        assert_eq(super_admin.new_admin(), @0x0);
-        assert_eq(super_admin.start(), u64::max_value!());
+        assert_eq!(acl.admins().length(), 0);
+        assert_eq!(super_admin.new_admin(), @0x0);
+        assert_eq!(super_admin.start(), u64::max_value!());
     });
 
     dapp.end();
@@ -38,12 +39,12 @@ fun test_new_admin() {
     dapp.tx!(|acl, super_admin_option, scenario| {
         let super_admin = super_admin_option.borrow();
 
-        assert_eq(acl.admins().size(), 0);
+        assert_eq!(acl.admins().length(), 0);
 
         let admin = acl.new_admin(super_admin, scenario.ctx());
 
-        assert_eq(acl.admins().size(), 1);
-        assert_eq(acl.is_admin(admin.address()), true);
+        assert_eq!(acl.admins().length(), 1);
+        assert_eq!(acl.is_admin(admin.address()), true);
 
         acl.destroy_admin(admin);
     });
@@ -58,17 +59,17 @@ fun test_revoke() {
     dapp.tx!(|acl, super_admin_option, scenario| {
         let super_admin = super_admin_option.borrow();
 
-        assert_eq(acl.admins().size(), 0);
+        assert_eq!(acl.admins().length(), 0);
 
         let admin = acl.new_admin(super_admin, scenario.ctx());
 
-        assert_eq(acl.admins().size(), 1);
-        assert_eq(acl.is_admin(admin.address()), true);
+        assert_eq!(acl.admins().length(), 1);
+        assert_eq!(acl.is_admin(admin.address()), true);
 
         acl.revoke(super_admin, admin.address());
 
-        assert_eq(acl.admins().size(), 0);
-        assert_eq(acl.is_admin(admin.address()), false);
+        assert_eq!(acl.admins().length(), 0);
+        assert_eq!(acl.is_admin(admin.address()), false);
 
         acl.destroy_admin(admin);
     });
@@ -81,14 +82,14 @@ fun test_sign_in() {
     let mut dapp = deploy<A>();
 
     dapp.tx!(|acl, super_admin_option, scenario| {
-        assert_eq(acl.admins().size(), 0);
+        assert_eq!(acl.admins().length(), 0);
 
         let super_admin = super_admin_option.borrow();
 
         let admin = acl.new_admin(super_admin, scenario.ctx());
 
-        assert_eq(acl.admins().size(), 1);
-        assert_eq(acl.is_admin(admin.address()), true);
+        assert_eq!(acl.admins().length(), 1);
+        assert_eq!(acl.is_admin(admin.address()), true);
 
         let _witness = acl.sign_in(&admin);
 
@@ -105,16 +106,16 @@ fun test_super_admin_transfer() {
     dapp.tx!(|_acl, super_admin_option, scenario| {
         let super_admin = super_admin_option.borrow_mut();
 
-        assert_eq(super_admin.new_admin(), @0x0);
-        assert_eq(super_admin.start(), u64::max_value!());
+        assert_eq!(super_admin.new_admin(), @0x0);
+        assert_eq!(super_admin.start(), u64::max_value!());
 
         scenario.next_epoch(ADMIN);
         scenario.next_epoch(ADMIN);
 
         super_admin.start_transfer(NEW_ADMIN, scenario.ctx());
 
-        assert_eq(super_admin.new_admin(), NEW_ADMIN);
-        assert_eq(super_admin.start(), 2);
+        assert_eq!(super_admin.new_admin(), NEW_ADMIN);
+        assert_eq!(super_admin.start(), 2);
 
         scenario.next_epoch(ADMIN);
         scenario.next_epoch(ADMIN);
@@ -129,8 +130,8 @@ fun test_super_admin_transfer() {
 
         let super_admin = scenario.take_from_sender<SuperAdmin<A>>();
 
-        assert_eq(super_admin.new_admin(), @0x0);
-        assert_eq(super_admin.start(), u64::max_value!());
+        assert_eq!(super_admin.new_admin(), @0x0);
+        assert_eq!(super_admin.start(), u64::max_value!());
 
         destroy(super_admin);
     });
@@ -192,7 +193,7 @@ fun test_sign_in_error_invalid_admin() {
     dapp.tx!(|acl, super_admin_option, scenario| {
         let super_admin = super_admin_option.borrow();
 
-        assert_eq(acl.admins().size(), 0);
+        assert_eq!(acl.admins().length(), 0);
 
         let admin = acl.new_admin(super_admin, scenario.ctx());
 

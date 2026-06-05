@@ -14,7 +14,12 @@ use sam::{
     wdr::WithdrawRequest
 };
 use std::type_name::TypeName;
-use sui::{balance::{Self, Balance}, coin::{Coin, CoinMetadata, TreasuryCap}, dynamic_field as dof};
+use sui::{
+    balance::{Self, Balance},
+    coin::{Coin, TreasuryCap},
+    coin_registry::Currency,
+    dynamic_field as dof
+};
 
 // === Structs ===
 
@@ -27,8 +32,8 @@ public struct SAMState<phantom CoinIn, phantom SamCoin> has key {
 // === New SAM Functions ===
 
 public fun new<CoinIn, SamCoin>(
-    coin_metadata: &CoinMetadata<SamCoin>,
     treasury_cap: TreasuryCap<SamCoin>,
+    currency: &Currency<SamCoin>,
     av: &AllowedVersions,
     _: &AdminWitness<SAM>,
     ctx: &mut TxContext,
@@ -39,7 +44,7 @@ public fun new<CoinIn, SamCoin>(
         id: object::new(ctx),
     };
 
-    let state = state_inner::new<CoinIn, SamCoin>(treasury_cap, coin_metadata, ctx);
+    let state = state_inner::new<CoinIn, SamCoin>(treasury_cap, currency, ctx);
 
     dof::add(&mut sam.id, Key(), state);
 
@@ -268,15 +273,14 @@ public fun withdraw_fees<CoinIn, SamCoin>(
     self.state_mut().withdraw_all_fees().into_coin(ctx)
 }
 
-public fun update_coin_icon<CoinIn, SamCoin>(
-    self: &SAMState<CoinIn, SamCoin>,
-    metadata: &mut CoinMetadata<SamCoin>,
-    url: std::ascii::String,
+public fun refresh_metadata<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    currency: &Currency<SamCoin>,
     av: &AllowedVersions,
     _: &AdminWitness<SAM>,
 ) {
     av.assert_pkg_version();
-    self.state().update_coin_icon(metadata, url);
+    self.state_mut().refresh_metadata(currency);
 }
 
 // === Protocol Request Functions ===

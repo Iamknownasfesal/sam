@@ -3,7 +3,8 @@ module sam::wdr_tests;
 
 use sam::{sam_errors as errors, wdr};
 use std::type_name;
-use sui::{balance, test_utils::{assert_eq, destroy}};
+use sui::balance;
+use std::unit_test::{assert_eq, destroy};
 
 #[test_only]
 public struct ProtocolA has drop {}
@@ -17,12 +18,12 @@ public struct CoinType {}
 #[test]
 fun test_new_withdraw_request() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
 
-    assert_eq(withdraw_request.get_coin_amount(), coin_amount);
-    assert_eq(withdraw_request.get_witness(), protocol_a_type);
+    assert_eq!(withdraw_request.get_coin_amount(), coin_amount);
+    assert_eq!(withdraw_request.get_witness(), protocol_a_type);
 
     // Create balance with correct amount
     let coin_balance = balance::create_for_testing<CoinType>(coin_amount);
@@ -36,7 +37,7 @@ fun test_new_withdraw_request() {
 #[test, expected_failure(abort_code = errors::EWithdrawWitnessMismatch, location = sam::wdr)]
 fun test_witness_mismatch() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
 
@@ -52,7 +53,7 @@ fun test_witness_mismatch() {
 #[test, expected_failure(abort_code = errors::EWithdrawAmountMismatch, location = sam::wdr)]
 fun test_amount_mismatch() {
     let coin_amount = 1000;
-    let protocol_a_type = type_name::get<ProtocolA>();
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
     let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
 

@@ -1,24 +1,23 @@
 module sam_usdc::samusdc;
 
-use sui::coin;
+use std::string;
+use sui::coin_registry;
 
 public struct SAMUSDC() has drop;
 
 fun init(otw: SAMUSDC, ctx: &mut TxContext) {
-    let (treasury_cap, coin_metadata) = coin::create_currency<SAMUSDC>(
+    let (currency_init, treasury_cap) = coin_registry::new_currency_with_otw(
         otw,
         6,
-        b"samUSDC",
-        b"Sam USDC",
-        b"Sam USDC",
-        0x1::option::some<0x2::url::Url>(
-            0x2::url::new_unsafe_from_bytes(
-                b"https://usesam.xyz/tokens/samusdc.svg",
-            ),
-        ),
+        string::utf8(b"samUSDC"),
+        string::utf8(b"Sam USDC"),
+        string::utf8(b"Sam USDC"),
+        string::utf8(b"https://usesam.xyz/tokens/samusdc.svg"),
         ctx,
     );
 
+    let metadata_cap = currency_init.finalize(ctx);
+
     transfer::public_transfer(treasury_cap, ctx.sender());
-    transfer::public_share_object(coin_metadata);
+    transfer::public_transfer(metadata_cap, ctx.sender());
 }

@@ -2,7 +2,8 @@
 module sam::sam_coin_treasury_tests;
 
 use sam::{sam_coin_treasury, sam_errors as errors};
-use sui::{coin, test_utils::{assert_eq, destroy}};
+use sui::coin;
+use std::unit_test::{assert_eq, destroy};
 
 public struct BTC()
 
@@ -19,8 +20,8 @@ fun test_end_to_end() {
 
     let btc_coin = sam_treasury.inner_mut().mint(100, &mut ctx);
 
-    assert_eq(sam_treasury.inner().total_supply(), 100);
-    assert_eq(sam_treasury.inner_mut().burn(btc_coin), 100);
+    assert_eq!(sam_treasury.inner().total_supply(), 100);
+    assert_eq!(sam_treasury.inner_mut().burn(btc_coin), 100);
 
     destroy(sam_treasury);
 }

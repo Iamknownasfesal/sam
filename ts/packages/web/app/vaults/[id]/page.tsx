@@ -45,7 +45,7 @@ export default function TokenDetailPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-[var(--color-border)]">
                     <Stat label={`${vault.symbol} PRICE (USD)`} value={fmtUsd(vault.priceUsd, 4)} delta={priceDelta(week)} />
                     <Stat label={`${vault.symbol} TVL`} value={fmtCompactUsd(vault.tvlUsd)} />
-                    <Stat label="TOTAL HOLDERS" value={vault.holders != null ? String(vault.holders) : '-'} />
+                    <Stat label="ACTIVE PROTOCOLS" value={String(vault.protocolCount)} />
                   </div>
                 </SectionCard>
 
