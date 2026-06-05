@@ -9,7 +9,7 @@ use sui::vec_set::{Self, VecSet};
 
 // === Constants ===
 
-const PACKAGE_VERSION: u64 = 1;
+const PACKAGE_VERSION: u64 = 2;
 
 // === Structs ===
 

@@ -62,6 +62,26 @@ public fun deposit<CoinIn, SamCoin>(
     state.deposit(coin_in, ctx)
 }
 
+/// Deposit and immediately deploy the resulting idle balance across protocols using the SAME
+/// approval cycle (the protocol points recorded during `protocol_request`'s approval are reused).
+/// Returns the minted SamCoin plus the rebalance requests to route through the adapters'
+/// `allocate_to_protocol`, so a single deposit transaction leaves no idle funds sitting unproductive.
+public fun deposit_and_rebalance<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    coin_in: Coin<CoinIn>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): (Coin<SamCoin>, vector<RebalanceRequest<CoinIn>>) {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    state.consume_protocol_earnings(protocol_request);
+    let sam_coin = state.deposit(coin_in, ctx);
+    let requests = state.rebalance_optimal(ctx);
+    (sam_coin, requests)
+}
+
 public fun withdraw<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     sam_coin: Coin<SamCoin>,
@@ -74,6 +94,25 @@ public fun withdraw<CoinIn, SamCoin>(
     let state = self.state_mut();
     let liquidity = state.consume_protocol_earnings(protocol_request);
     state.withdraw(sam_coin, liquidity, ctx)
+}
+
+/// Withdraw and, in the same approval cycle, deploy any residual idle balance back across protocols
+/// so the vault is left fully allocated. Returns the idle-funded balance, the withdraw requests to
+/// settle through the adapters, and the rebalance requests to route through `allocate_to_protocol`.
+public fun withdraw_and_rebalance<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    sam_coin: Coin<SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
+    av.assert_pkg_version();
+
+    let state = self.state_mut();
+    let liquidity = state.consume_protocol_earnings(protocol_request);
+    let (balance_out, withdraw_requests) = state.withdraw(sam_coin, liquidity, ctx);
+    let rebalance_requests = state.rebalance_optimal(ctx);
+    (balance_out, withdraw_requests, rebalance_requests)
 }
 
 // === Rebalance Functions ===
@@ -193,6 +232,23 @@ public fun register_protocol<CoinIn, SamCoin, Witness>(
     self.state_mut().register_protocol<CoinIn, SamCoin, Witness>();
 }
 
+/// Admin: configure the allocator. `idle_buffer_bps` = fraction of the vault kept idle for instant
+/// withdrawals; `max_exposure_bps` = max share of a single rebalance into one protocol. Both in bps.
+public fun set_allocation_config<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    idle_buffer_bps: u64,
+    max_exposure_bps: u64,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().set_allocation_config(idle_buffer_bps, max_exposure_bps);
+}
+
+public fun allocation_config<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): (u64, u64) {
+    self.state().get_allocation_config()
+}
+
 public fun unregister_protocol<CoinIn, SamCoin, Witness>(
     self: &mut SAMState<CoinIn, SamCoin>,
     av: &AllowedVersions,
@@ -210,6 +266,17 @@ public fun withdraw_fees<CoinIn, SamCoin>(
 ): Coin<CoinIn> {
     av.assert_pkg_version();
     self.state_mut().withdraw_all_fees().into_coin(ctx)
+}
+
+public fun update_coin_icon<CoinIn, SamCoin>(
+    self: &SAMState<CoinIn, SamCoin>,
+    metadata: &mut CoinMetadata<SamCoin>,
+    url: std::ascii::String,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state().update_coin_icon(metadata, url);
 }
 
 // === Protocol Request Functions ===

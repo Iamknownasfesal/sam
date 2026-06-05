@@ -126,3 +126,9 @@ const ERebalanceNotImproving: u64 = 15;
 public(package) macro fun rebalance_not_improving(): u64 {
     15
 }
+
+const EInvalidAllocationConfig: u64 = 16;
+
+public(package) macro fun invalid_allocation_config(): u64 {
+    16
+}

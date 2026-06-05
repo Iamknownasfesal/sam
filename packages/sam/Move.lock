@@ -5,13 +5,13 @@
 version = 4
 
 [pinned.mainnet.InterestBPS]
-source = { local = "../bps" }
+source = { local = "../libs/bps" }
 use_environment = "mainnet"
 manifest_digest = "E41BBD67BE8940D26C79D78B028477EF5B33BA217A1282C78ACB344CF8A5ECF6"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.InterestMath]
-source = { local = "../math" }
+source = { local = "../libs/math" }
 use_environment = "mainnet"
 manifest_digest = "E41BBD67BE8940D26C79D78B028477EF5B33BA217A1282C78ACB344CF8A5ECF6"
 deps = { std = "MoveStdlib", sui = "Sui" }
@@ -25,7 +25,7 @@ deps = {}
 [pinned.mainnet.Sam]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "3D956BE4B59AFD9901E74EDA6892F3DA34E6171E07CFA9B6CD2CAC06EE627D9C"
+manifest_digest = "B978391208F0D5DCA6C7EC6E6E888BF32EB6F3FA59D6222E7BF030BC64411E6B"
 deps = { InterestBPS = "InterestBPS", InterestMath = "InterestMath", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.Sui]

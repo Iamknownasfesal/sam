@@ -19,7 +19,7 @@ fun test_init() {
     let mut dapp = deploy();
 
     dapp.tx!(|av, _| {
-        assert_eq(av.allowed_versions(), vector[1]);
+        assert_eq(av.allowed_versions(), vector[2]);
     });
 
     dapp.end();
@@ -32,17 +32,17 @@ fun test_admin_functions() {
     dapp.tx!(|av, _| {
         let witness = acl::sign_in_for_test<SAM>();
 
-        assert_eq(av.allowed_versions(), vector[1]);
-
-        av.add(&witness, 2);
+        assert_eq(av.allowed_versions(), vector[2]);
 
         av.add(&witness, 3);
 
-        assert_eq(av.allowed_versions(), vector[1, 2, 3]);
+        av.add(&witness, 4);
 
-        av.remove(&witness, 2);
+        assert_eq(av.allowed_versions(), vector[2, 3, 4]);
 
-        assert_eq(av.allowed_versions(), vector[1, 3]);
+        av.remove(&witness, 3);
+
+        assert_eq(av.allowed_versions(), vector[2, 4]);
     });
 
     dapp.end();
@@ -57,10 +57,10 @@ fun test_assert_pkg_version() {
 
         let witness = acl::sign_in_for_test<SAM>();
 
-        av.add(&witness, 2);
+        av.add(&witness, 3);
 
         sam_allowed_versions::get_allowed_versions_for_testing(
-            1,
+            2,
         ).assert_pkg_version();
     });
 
@@ -82,13 +82,13 @@ fun test_outdated_package_version() {
 
         allowed_versions_witness.assert_pkg_version();
 
-        av.remove_for_testing(1);
+        av.remove_for_testing(2);
 
         let witness = acl::sign_in_for_test<SAM>();
 
-        av.add(&witness, 2);
+        av.add(&witness, 3);
 
-        assert_eq(av.allowed_versions(), vector[2]);
+        assert_eq(av.allowed_versions(), vector[3]);
 
         av.get_allowed_versions().assert_pkg_version();
     });
@@ -109,7 +109,7 @@ fun test_remove_current_version_not_allowed() {
     dapp.tx!(|av, _| {
         let witness = acl::sign_in_for_test<SAM>();
 
-        av.remove(&witness, 1);
+        av.remove(&witness, 2);
     });
 
     dapp.end();

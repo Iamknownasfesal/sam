@@ -24,6 +24,59 @@ use sui::{
     dynamic_field as df
 };
 
+// === Allocation parameters (admin-configurable, stored on the state) ===
+
+/// Default idle buffer - fraction of the vault total kept liquid for instant withdrawals (bps).
+const DEFAULT_IDLE_BUFFER_BPS: u64 = 500; // 5%
+
+/// Default max fraction of a single rebalance that may go into one protocol (bps).
+const DEFAULT_MAX_EXPOSURE_BPS: u64 = 7000; // 70%
+
+/// Minimum per-protocol deploy (base units). Below this a deposit can mint zero protocol shares and
+/// abort (e.g. Scallop `mint_market_coin_too_small`), so such dust is left idle until it grows. This
+/// matters at the idle-buffer boundary, where `deployable` can be a handful of atomic units.
+const MIN_DEPLOY: u64 = 1_000;
+
+public struct AllocationConfig has copy, drop, store {
+    idle_buffer_bps: u64,
+    max_exposure_bps: u64,
+}
+
+public struct ConfigKey() has copy, drop, store;
+
+fun allocation_config<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): AllocationConfig {
+    if (df::exists_(&state.id, ConfigKey())) {
+        *df::borrow(&state.id, ConfigKey())
+    } else {
+        AllocationConfig {
+            idle_buffer_bps: DEFAULT_IDLE_BUFFER_BPS,
+            max_exposure_bps: DEFAULT_MAX_EXPOSURE_BPS,
+        }
+    }
+}
+
+/// Admin: set the allocation parameters. `idle_buffer_bps` and `max_exposure_bps` are in basis points.
+public(package) fun set_allocation_config<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    idle_buffer_bps: u64,
+    max_exposure_bps: u64,
+) {
+    assert!(idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000, errors::invalid_allocation_config!());
+    let cfg = AllocationConfig { idle_buffer_bps, max_exposure_bps };
+    if (df::exists_(&state.id, ConfigKey())) {
+        *df::borrow_mut(&mut state.id, ConfigKey()) = cfg;
+    } else {
+        df::add(&mut state.id, ConfigKey(), cfg);
+    }
+}
+
+public(package) fun get_allocation_config<CoinIn, SamCoin>(
+    state: &SamStateV1<CoinIn, SamCoin>,
+): (u64, u64) {
+    let cfg = allocation_config(state);
+    (cfg.idle_buffer_bps, cfg.max_exposure_bps)
+}
+
 // === Structs ===
 
 public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
@@ -206,39 +259,45 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         weights.push_back(combined_weight);
     });
 
-    let mut distributed = 0;
+    let n = liquidity.length();
+    let mut amounts = vector[];
 
-    liquidity.zip_do!(weights, |protocol_liquidity, weight| {
-        // Round the share UP so a non-last protocol never under-takes its portion; otherwise, when
-        // the withdrawal consumes the full deployed amount, the remainder could exceed what the last
-        // protocol can cover and the `remaining == 0` invariant would fail. Each take is still capped
-        // by the protocol's available liquidity.
-        let share = weight.div_up(total_weight);
-        let available = protocol_liquidity.available_liquidity().to_u64_up(decimals);
+    // Pass 1: assign each protocol its APR/liquidity-weighted share, capped by what it can actually
+    // give (its available liquidity) and by the running remainder so we never over-withdraw.
+    let mut i = 0;
+    while (i < n) {
+        let share = (*weights.borrow(i)).div_up(total_weight);
+        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
+        let want = share.mul_up(fixed18::u64_to_fixed18(remaining, decimals)).to_u64_up(decimals);
+        let take = min_u64(min_u64(want, available), remaining);
+        amounts.push_back(take);
+        remaining = remaining - take;
+        i = i + 1;
+    };
 
-        let to_withdraw = if (distributed == (weights.length() - 1)) {
-            min_u64(remaining, available)
-        } else {
-            min_u64(
-                share.mul_up(fixed18::u64_to_fixed18(remaining, decimals)).to_u64_up(decimals),
-                available,
-            )
-        };
-
-        remaining = remaining - to_withdraw;
-        distributed = distributed + 1;
-
-        if (to_withdraw > 0) {
-            requests.push_back(
-                wdr::new(
-                    to_withdraw,
-                    protocol_liquidity.witness_type_name(),
-                ),
-            );
-        };
-    });
+    // Pass 2: a protocol whose weighted share exceeded its available liquidity leaves a shortfall;
+    // fill it greedily from any protocol with spare capacity. Total available is guaranteed (above)
+    // to cover the withdrawal, so this always drives `remaining` to zero.
+    i = 0;
+    while (i < n && remaining > 0) {
+        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
+        let spare = available - *amounts.borrow(i);
+        let take = min_u64(spare, remaining);
+        *amounts.borrow_mut(i) = *amounts.borrow(i) + take;
+        remaining = remaining - take;
+        i = i + 1;
+    };
 
     assert!(remaining == 0, errors::insufficient_liquidity!());
+
+    i = 0;
+    while (i < n) {
+        let amt = *amounts.borrow(i);
+        if (amt > 0) {
+            requests.push_back(wdr::new(amt, liquidity.borrow(i).witness_type_name()));
+        };
+        i = i + 1;
+    };
 
     events::withdraw<CoinIn, SamCoin>(
         fee,
@@ -393,9 +452,12 @@ public(package) fun record_point<CoinIn, SamCoin, Witness>(
     };
 }
 
-/// Distributes the idle balance across the registered protocols proportional to score = apr x depth
-/// (falling back to depth-weighting when no APR has been learned yet), each move capped by the
-/// protocol's depth. The amounts are computed entirely on-chain.
+/// Distributes the deployable idle balance across the registered protocols, weighted purely by their
+/// learned APR (chase the best yield). A protocol's depth is used ONLY as a withdrawability cap, never
+/// as a weight, so a big-but-low-yield pool no longer attracts funds just for being big. Each move is
+/// also capped at MAX_EXPOSURE_BPS of the deployable amount for diversification, and an idle buffer of
+/// IDLE_BUFFER_BPS of the vault total is always kept liquid for instant withdrawals. Falls back to an
+/// even split when no APR has been learned yet. Computed entirely on-chain.
 public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     ctx: &TxContext,
@@ -409,22 +471,28 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     if (idle == 0 || protocols.is_empty()) return requests;
 
     let decimals = state.metadata.borrow().decimals();
+    let (idle_buffer_bps, max_exposure_bps) = get_allocation_config(state);
 
-    let mut total_score = fixed18::zero();
-    let mut total_depth = fixed18::zero();
+    // Keep an idle buffer (% of vault total) so small withdrawals are served instantly without
+    // unwinding protocol positions.
+    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
+    if (idle <= buffer) return requests;
+    let deployable = idle - buffer;
+    // Dust above the buffer would deploy in sub-mint amounts that abort; leave it idle until it grows.
+    if (deployable < MIN_DEPLOY) return requests;
 
+    // Total learned APR; if zero (nothing learned yet) fall back to an even split.
+    let mut total_apr = fixed18::zero();
     protocols.do_ref!(|tn| {
-        let (apr, depth) = point_of(state, *tn);
-        total_score = total_score.add(apr.mul_down(depth));
-        total_depth = total_depth.add(depth);
+        let (apr, _) = point_of(state, *tn);
+        total_apr = total_apr.add(apr);
     });
+    let use_even = total_apr.is_zero();
 
-    let use_depth = total_score.is_zero();
-    let denominator = if (use_depth) total_depth else total_score;
-    if (denominator.is_zero()) return requests;
-
-    let idle_fixed18 = fixed18::u64_to_fixed18(idle, decimals);
     let n = protocols.length();
+    // Per-protocol diversification cap for this rebalance.
+    let max_per = (((deployable as u128) * (max_exposure_bps as u128)) / 10_000) as u64;
+    let deployable_fixed18 = fixed18::u64_to_fixed18(deployable, decimals);
     let mut distributed = 0;
     let mut ev_to = vector[];
     let mut ev_amounts = vector[];
@@ -433,19 +501,21 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     while (i < n) {
         let tn = *protocols.borrow(i);
         let (apr, depth) = point_of(state, tn);
-        let weight = if (use_depth) depth else apr.mul_down(depth);
-        let share = weight.div_down(denominator);
 
-        let want = if (i == n - 1) {
-            idle - distributed
+        let want = if (use_even) {
+            deployable / n
         } else {
-            min_u64(share.mul_down(idle_fixed18).to_u64(decimals), idle - distributed)
+            apr.div_down(total_apr).mul_down(deployable_fixed18).to_u64(decimals)
         };
 
-        // never deploy more than the protocol can hold/return
-        let amount = min_u64(want, depth.to_u64(decimals));
+        // Caps: diversification (max exposure this round), then the protocol's available depth
+        // (withdrawability), then whatever deployable is left.
+        let mut amount = min_u64(want, max_per);
+        amount = min_u64(amount, depth.to_u64(decimals));
+        amount = min_u64(amount, deployable - distributed);
 
-        if (amount > 0) {
+        // Skip a protocol whose share is sub-mint dust (avoids mint_market_coin_too_small aborts).
+        if (amount >= MIN_DEPLOY) {
             let amount_fixed18 = fixed18::u64_to_fixed18(amount, decimals);
             state.available_liquidity = state.available_liquidity.sub(amount_fixed18);
             state.deployed_liquidity = state.deployed_liquidity.add(amount_fixed18);
@@ -666,6 +736,14 @@ public(package) fun get_treasury<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): &SamTreasury<SamCoin> {
     state.treasury.borrow()
+}
+
+public(package) fun update_coin_icon<CoinIn, SamCoin>(
+    state: &SamStateV1<CoinIn, SamCoin>,
+    metadata: &mut CoinMetadata<SamCoin>,
+    url: std::ascii::String,
+) {
+    coin::update_icon_url(state.treasury.borrow().inner(), metadata, url);
 }
 
 public(package) fun get_metadata<CoinIn, SamCoin>(

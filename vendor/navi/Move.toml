@@ -1,0 +1,13 @@
+[package]
+name = "lending_core"
+edition = "2024"
+published-at = "0xc37b81366a01d6c2ef686bfe48f26116cdb0443516885b5ccd03a48e5efa2339"
+
+[dependencies]
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/mainnet", override = true }
+MoveStdlib = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "framework/mainnet", override = true }
+SuiSystem = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-system", rev = "framework/mainnet", override = true }
+navi_oracle = { local = "../navi_oracle" }
+
+[addresses]
+lending_core = "0xd899cf7d2b5db716bd2cf55599fb0d5ee38a3061e7b6bb6eebf73fa5bc4c81ca"

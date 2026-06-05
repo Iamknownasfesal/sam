@@ -1,0 +1,10 @@
+[package]
+name = "SamUSDC"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+
+[dependencies]
+
+[addresses]
+sam_usdc = "0x0"

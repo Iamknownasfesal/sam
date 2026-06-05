@@ -532,6 +532,96 @@ fun test_protocol_withdraw_tolerates_redeem_shortfall() {
 }
 
 #[test]
+// Regression: a low-APR protocol's withdraw share can exceed its available liquidity. The shortfall
+// must be redistributed to a protocol with spare capacity rather than aborting the whole withdrawal.
+fun test_withdraw_redistributes_shortfall_across_protocols() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Deploy 800M (A=500M, B=300M), leaving 200M idle.
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::get<ProtocolA>()),
+            option::some(type_name::get<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+
+        protocol_a_adapter.available =
+            protocol_a_adapter.available.add(fixed18::u64_to_fixed18(500_000_000, 9));
+        protocol_b_adapter.available =
+            protocol_b_adapter.available.add(fixed18::u64_to_fixed18(300_000_000, 9));
+
+        requests.destroy_empty();
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+
+        // A has the higher APR (10%), B much lower (1%). The withdraw weighting (liquidity x 1/apr)
+        // pushes the bulk of the withdrawal onto B, whose share (~686M) exceeds its 300M of liquidity.
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(100_000_000, 9),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(10_000_000, 9),
+            balance::zero(),
+        );
+
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        // 200M from idle; the remaining 800M must be fully sourced from both protocols.
+        assert_eq(coin.value(), 200_000_000);
+        assert_eq(requests.length(), 2);
+
+        let mut request_b = requests.pop_back();
+        assert_eq(request_b.get_coin_amount(), 300_000_000);
+        let coin_in_b = protocol_b_adapter.balance.split(request_b.get_coin_amount());
+        request_b.fill(coin_in_b, ProtocolB {});
+
+        let mut request_a = requests.pop_back();
+        // B capped at 300M, so A absorbs its full 500M via the greedy second pass.
+        assert_eq(request_a.get_coin_amount(), 500_000_000);
+        let coin_in_a = protocol_a_adapter.balance.split(request_a.get_coin_amount());
+        request_a.fill(coin_in_a, ProtocolA {});
+
+        coin.join(state.consume_withdraw(request_b, scenario.ctx()));
+        coin.join(state.consume_withdraw(request_a, scenario.ctx()));
+
+        assert_eq(coin.value(), 1_000_000_000);
+        assert_eq(state.total_coin_in(), 0);
+        assert_eq(state.deployed_liquidity().to_u64(9), 0);
+        assert_eq(protocol_a_adapter.balance.value(), 0);
+        assert_eq(protocol_b_adapter.balance.value(), 0);
+
+        requests.destroy_empty();
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
 fun test_rebalance_withdraw_rebalance() {
     let mut dapp = deploy_with_adapters();
 

@@ -13,7 +13,7 @@ fun init(otw: SAMSUI, ctx: &mut TxContext) {
         b"Sam SUI",
         0x1::option::some<0x2::url::Url>(
             0x2::url::new_unsafe_from_bytes(
-                b"https://interestprotocol.infura-ipfs.io/ipfs/QmaHxXK6Ch8TC9RVJQdbVvavUe695zSztZfGMHdWGeGFVZ",
+                b"https://usesam.xyz/tokens/samsui.svg",
             ),
         ),
         ctx,
