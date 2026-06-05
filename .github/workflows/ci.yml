@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ts:
+    name: TypeScript (typecheck + web build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - name: Typecheck all packages
+        run: bun run typecheck
+      - name: Build web (production)
+        working-directory: ts/packages/web
+        run: bun run build
+
+  move:
+    name: Move tests (core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Sui CLI
+        run: |
+          set -euo pipefail
+          TAG=mainnet-v1.52.3
+          URL="https://github.com/MystenLabs/sui/releases/download/${TAG}/sui-${TAG}-ubuntu-x86_64.tgz"
+          curl -fsSL "$URL" -o sui.tgz
+          tar -xzf sui.tgz
+          sudo mv "$(find . -maxdepth 2 -name sui -type f | head -1)" /usr/local/bin/sui
+          sui --version
+      - name: Test sam core
+        run: sui move test --path packages/sam
+      - name: Test libs
+        run: |
+          sui move test --path packages/libs/math
+          sui move test --path packages/libs/bps

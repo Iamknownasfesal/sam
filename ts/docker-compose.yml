@@ -1,0 +1,64 @@
+# Self-hosted SAM stack: API + indexer, a separate keeper, and the web app.
+#
+# Required secrets/vars (put in ts/.env next to this file, or export them):
+#   SAM_KEEPER_SECRET   keeper signer key (suiprivkey... or base64). Its OWN funded key - never the
+#                       admin/upgrade key. Needs a few SUI for gas.
+#   SITE_URL            public web origin   (default https://usesam.xyz)
+#   API_URL             public API origin   (default https://api.usesam.xyz)
+#
+# Ports bind to 127.0.0.1 only - front them with your reverse proxy / ingress (TLS):
+#   usesam.xyz      -> 127.0.0.1:3000   (web)
+#   api.usesam.xyz  -> 127.0.0.1:3001   (api)
+services:
+  api:
+    build:
+      context: .
+      dockerfile: packages/server/Dockerfile
+    command: ['bun', 'src/index.ts']
+    environment:
+      PORT: '3001'
+      SAM_NETWORK: mainnet
+      SAM_RUN_INDEXER: 'true'
+      SAM_POLL_MS: '60000'
+      SAM_DB: /data/sam-indexer.sqlite
+      SAM_RUN_KEEPER: 'false' # keeper runs as its own service below
+      SAM_CORS_ORIGIN: ${SITE_URL:-https://usesam.xyz}
+      SAM_RATELIMIT_MAX: '60'
+      SAM_RATELIMIT_WINDOW_MS: '60000'
+    volumes:
+      - sam-data:/data
+    ports:
+      - '127.0.0.1:3001:3001'
+    healthcheck:
+      test: ['CMD', 'bun', '-e', "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  keeper:
+    build:
+      context: .
+      dockerfile: packages/server/Dockerfile
+    command: ['bun', 'src/keeper-cli.ts']
+    environment:
+      SAM_NETWORK: mainnet
+      SAM_KEEPER_MS: '3600000' # rebalance hourly
+      SAM_KEEPER_SECRET: ${SAM_KEEPER_SECRET:?set SAM_KEEPER_SECRET (the keeper's own funded key)}
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: packages/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${API_URL:-https://api.usesam.xyz}
+        NEXT_PUBLIC_SITE_URL: ${SITE_URL:-https://usesam.xyz}
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  sam-data:

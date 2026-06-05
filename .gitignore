@@ -30,3 +30,8 @@ dist/
 
 # --- logs ---
 *.log
+
+# Next.js build/dev output
+.next/
+**/.next/
+out/

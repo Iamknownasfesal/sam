@@ -28,26 +28,26 @@ Software.
    (for example, files under `vendor/` or third-party dependencies), which
    remain governed by their own licenses.
 
-2. PERMITTED — REUSE OF PORTIONS
+2. PERMITTED - REUSE OF PORTIONS
 
    Subject to Section 4, you may copy, modify, and incorporate Portions of the
    Software into your own independent works, including for commercial purposes,
    provided that:
 
-   (a) you give attribution to "Fesal — SAM" with a link to the original
+   (a) you give attribution to "Fesal - SAM" with a link to the original
        repository, in the source or documentation of your work;
    (b) you do not, by combining Portions or by any other means, reproduce the
        Software as a whole or a substantial part of it; and
    (c) the Portions are integrated into a work that is not a substitute for, or
        a re-implementation of, the Software as a whole.
 
-3. PERMITTED — INSPECTION AND EVALUATION
+3. PERMITTED - INSPECTION AND EVALUATION
 
    You may view, read, and study the Software, and run it privately for the sole
    purpose of evaluation, testing, and security review. This Section grants no
    right to deploy or operate the Software under Section 4.
 
-4. PROHIBITED — USE OF THE SOFTWARE AS A WHOLE
+4. PROHIBITED - USE OF THE SOFTWARE AS A WHOLE
 
    Except as expressly permitted in Sections 2 and 3, you may NOT:
 

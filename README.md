@@ -1,100 +1,138 @@
 <div align="center">
 
-# sam
+<img src="assets/banner.png" alt="SAM - Smarter Liquidity. Higher Returns. Zero Hassle." width="100%" />
 
-**Smart Asset Management for Sui**
+<br />
 
-An intelligent liquidity engine that automatically allocates assets to the most
-profitable protocols — maximizing yield while preserving liquidity.
+# sam · Smart Asset Management for Sui
+
+**An intelligent liquidity engine that auto-allocates your assets to the highest-yielding protocols on Sui - always rebalanced, always liquid.**
+
+[![Live](https://img.shields.io/badge/live-usesam.xyz-86efac?style=flat-square)](https://usesam.xyz)
+[![Network](https://img.shields.io/badge/Sui-mainnet-6fbcf0?style=flat-square)](https://suivision.xyz)
+[![Move](https://img.shields.io/badge/Move-2024-000000?style=flat-square)](https://move-book.com)
+[![Frontend](https://img.shields.io/badge/Next.js-16-000000?style=flat-square)](https://nextjs.org)
+[![License](https://img.shields.io/badge/license-Source--Available-orange?style=flat-square)](./LICENSE)
 
 </div>
 
 ---
 
+> [!WARNING]
+> **Experimental and unaudited.** SAM runs on Sui **mainnet** as a public test. The contracts have **not**
+> had a formal security audit. Bugs or exploits could cause permanent loss of funds, and the protocol routes
+> through third-party protocols (Scallop, Suilend, NAVI, Cetus, SpringSUI) whose risks you also take on.
+> **Only deposit what you can afford to lose.** Use is at your own risk and subject to the
+> [Terms of Use](https://usesam.xyz/terms).
+
+---
+
 ## What it is
 
-Deposit a coin (e.g. SUI) and receive a yield-bearing share token (e.g. `samSUI`).
-Behind that token, SAM spreads the underlying across multiple money markets and
-continuously moves liquidity toward the best risk-adjusted yield. Your share token
-keeps appreciating as the vault earns — redeem any time for your principal plus
-accrued yield.
+Deposit **SUI** or **USDC** and receive a yield-bearing share token - **`samSUI`** or **`samUSDC`**. Behind
+that token, SAM spreads your deposit across multiple money markets and continuously moves liquidity toward the
+best risk-adjusted yield. The share price keeps rising as the vault earns; redeem any time for principal + yield.
 
-- **One token, many sources.** `samSUI` is backed by positions across Scallop and
-  Suilend (more adapters pluggable). Holders get a pro-rata claim on the whole pool.
-- **On-chain yield learning — no oracle.** APR is measured on-chain from realized
-  position growth over time. There is no admin feed and no trusted price of yield.
-- **Permissionless rebalancing.** Anyone can trigger a rebalance. Liquidity is split
-  across protocols by a score of `apr × available depth`, so a single high-APR venue
-  can't capture everything and shallow liquidity is respected.
-- **Always withdrawable.** Accounting is share-based with an explicit rounding-drift
-  cap, so the vault stays fully redeemable down to the last unit.
+- **One token, many sources.** Each vault is backed by live positions across **Scallop + Suilend + NAVI**. Holders get a pro-rata claim on the whole pool.
+- **On-chain yield learning - no oracle.** APR is measured on-chain from realized position growth, not a trusted admin feed.
+- **Permissionless, optimal rebalancing.** Anyone can rebalance. Idle liquidity is deployed by `apr × available depth`, with a per-protocol exposure cap and an idle buffer for instant withdrawals.
+- **Reward harvesting.** Suilend's USDC reserve pays SpringSUI (`sSUI`) rewards - SAM claims them, redeems `sSUI → SUI` via SpringSUI, and swaps `SUI → USDC` via Cetus, compounding it back into the vault.
+- **Always withdrawable.** Share-based accounting with an explicit rounding-drift cap keeps the vault fully redeemable down to the last unit.
+
+<div align="center">
+
+|  |  |
+| :---: | :---: |
+| ![Earn](assets/earn.png) | ![Buy / Redeem](assets/buy.png) |
+| **Earn** - every vault, live APY, allocations | **Buy / Redeem** - one click, gas-estimated, fully liquid |
+
+</div>
 
 ## How it works
 
-```
-        deposit                          redeem
-  SUI ─────────────▶  samSUI vault  ◀───────────── samSUI
-                       │   ▲   │
-            allocate   │   │   │  harvest + learn APR (on-chain)
-                       ▼   │   ▼
-                 ┌─────────┴─────────┐
-                 │ Scallop   Suilend │   ... adapters
-                 └───────────────────┘
+```mermaid
+flowchart LR
+  U([User]) -->|deposit SUI / USDC| V[samSUI · samUSDC vault]
+  V -->|mint shares| U
+  V -->|allocate by apr × depth| A{{Adapters}}
+  A --> SC[Scallop]
+  A --> SL[Suilend]
+  A --> NV[NAVI]
+  SL -. sSUI rewards .-> RW[SpringSUI redeem → Cetus swap → USDC]
+  RW -->|compound| V
+  K([Keeper / anyone]) -->|hourly permissionless rebalance| V
 ```
 
-- **Exchange-rate accounting** tracks `coin_in ⇄ sam` shares; yield raises the rate.
-- **Hot-potato requests** (`ProtocolRequest`, `RebalanceRequest`, `WithdrawRequest`)
-  must be consumed within the same transaction, so partial or unbalanced flows can't
-  be left dangling.
-- **Adapters** are authenticated by a per-protocol witness type; only registered
-  adapters can move vault funds.
-- A single entry module composes the whole flow (approve → harvest → deposit /
-  withdraw / route → consume) into **one Move call** per user action.
+- **Exchange-rate accounting** tracks `coin_in ⇄ sam` shares; earned yield raises the rate.
+- **Hot-potato requests** (`ProtocolRequest`, `RebalanceRequest`, `WithdrawRequest`) must be consumed in the same transaction, so partial or unbalanced flows can't dangle.
+- **Witness-authenticated adapters** - only registered per-protocol adapter types can move vault funds.
+- **PTB orchestration** - NAVI and Suilend pin incompatible oracle versions, so they live in separate Move packages; the deposit/withdraw/rebalance flow is composed across them at the transaction level via a leftover-vector hand-off.
+- **Version-gated upgrades** - every entry asserts the package version against an on-chain registry, so stale package versions are locked out after an upgrade.
 
 ## Repository layout
 
 | Path | What |
 | --- | --- |
-| `packages/math`, `packages/bps` | fixed-point and basis-point math |
-| `coins/samSUI` | the `samSUI` share coin |
-| `packages/sam` | core vault: state, exchange rate, fees, registry, hot-potato requests |
-| `packages/adapters` | Scallop + Suilend adapters, on-chain APR learning |
-| `packages/single` | one-call entry module for the samSUI vault |
-| `ts/packages/sdk` | TypeScript SDK (generated Move bindings, reads, quotes, tx builders) |
-| `ts/packages/server` | JSON API + lightweight indexer for a frontend |
-| `vendor/` | vendored third-party dependencies (their own licenses) |
+| `packages/sam` | core vault: state, exchange rate, fees, registry, hot-potato requests, version gate |
+| `packages/adapters/scallop_suilend` | Scallop + Suilend adapters + Cetus reward route |
+| `packages/adapters/navi` | NAVI adapter (separate package - oracle-version isolation) |
+| `packages/adapters/apr` | shared on-chain APR learning |
+| `packages/libs/math`, `packages/libs/bps` | fixed-point and basis-point math |
+| `coins/samSUI`, `coins/samUSDC` | the share coins |
+| `ts/packages/sdk` | TypeScript SDK - config, reads, quotes, PTB tx builders |
+| `ts/packages/server` | JSON API + indexer + rebalance keeper |
+| `ts/packages/web` | Next.js frontend (gRPC dApp Kit, built from the Figma design) |
+| `vendor/` | vendored third-party interfaces (their own licenses) |
 
 ## Quickstart
 
-### Contracts
-
 ```bash
-# build + test a package
+# contracts
 cd packages/sam && sui move test
-```
 
-### SDK + API
-
-```bash
-cd ts
-bun install
-bun run codegen     # regenerate Move bindings (needs the sui CLI)
-bun run dev         # JSON API on :3001
+# api + web (one command, self-hosted)
+cd ts && bun install
+API_URL=https://api.usesam.xyz SITE_URL=https://usesam.xyz docker compose up --build
+# web on :3000, API on :3001
 ```
 
 ```ts
 import { SamClient } from '@sam/sdk';
 
 const sam = new SamClient({ network: 'mainnet' });
-const info = await sam.getVaultInfo('samSUI');        // TVL, share price, APR, allocations
-const tx   = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);  // 1 SUI -> samSUI
+const info = await sam.getVaultInfo('samSUI');                 // TVL, share price, APR, allocations
+const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSUI
 ```
 
-See `ts/` for the full SDK and API reference.
+## Mainnet deployment
+
+| Package | ID |
+| --- | --- |
+| sam (core) | `0x5d3c06b2eecc3f8646d97e61cf2cee826070ec164ec73604d5ab38e51cde7ee4` |
+| scallop / suilend adapter | `0xa29a3f7a386f50baff8cf5ea98434b062a989c002f1d41186059411f8d335643` |
+| navi adapter | `0x10a978aba7fa093bec1b435e2f34a447752ac77cf7ff4c87bc0d6553ba7adb27` |
+| samSUI vault | `0xa9274e31a8d5e1bb3b0d951c0dc34771bf619cf4b214ff39d95bad14fc6c37b0` |
+| samUSDC vault | `0x91fe043eb05a6ddf85a3af17bc8cbdf986f721df21b0ae4230a7b70e2dc9fe92` |
+
+See [`docs`-style notes below](#operations) for running the keeper, monitoring, and the upgrade cascade.
+
+## Operations
+
+Run three processes (see `ts/packages/server/.env.example`, `ts/packages/web/.env.example`):
+
+| Process | Command | Notes |
+| --- | --- | --- |
+| API + indexer | `bun run start` (`SAM_RUN_KEEPER=false`) | Public; behind TLS + origin-locked `SAM_CORS_ORIGIN`. |
+| Keeper | `bun run keeper` | Private. Holds the keeper signer (`SAM_KEEPER_SECRET`); rebalances hourly. |
+| Web | `bun run build && bun run start` | Next.js production server behind TLS. |
+
+- **Keys, separated.** The keeper key is hot and low-privilege (gas only). The `Admin<SAM>` cap and every `UpgradeCap` stay in a multisig / cold wallet - never on the server.
+- **Monitoring.** `GET /health` (liveness) and `GET /status` (keeper state, signer gas, on-chain `allowed_versions`, live package ids).
+- **Emergency pause.** `state::set_paused(state, true, av, AdminWitness)` halts a vault; admin-gated via `acl::sign_in`.
+- **Upgrades are a cascade.** `assert_pkg_version` runs inside sam functions the adapters call, so a version bump must relink every dependent package before the old version is removed from the registry - otherwise the vaults brick.
 
 ## License
 
-Source-available under the **SAM Source-Available License** — see [`LICENSE`](./LICENSE).
-You may read the code and reuse limited **portions** in your own work with attribution,
-but you may not fork, deploy, or operate the project as a whole. This is not an
-open-source license.
+Source-available under the **SAM Source-Available License** - see [`LICENSE`](./LICENSE). You may read the code
+and reuse limited **portions** with attribution, but you may not fork, deploy, or operate the project as a whole.
+This is not an open-source license.
