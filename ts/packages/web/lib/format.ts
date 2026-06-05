@@ -1,0 +1,28 @@
+export const fmtUsd = (n: number, max = 2) =>
+  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, max) })}`;
+
+export const fmtPct = (n: number, digits = 2) => `${(n * 100).toFixed(digits)}%`;
+
+export const fmtCompactUsd = (n: number) => {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
+  return fmtUsd(n);
+};
+
+export const fmtAmount = (n: number, digits = 4) =>
+  n.toLocaleString('en-US', { maximumFractionDigits: digits });
+
+/** Convert a UI string amount to base units (bigint) for a coin with `decimals`. */
+export const toBaseUnits = (value: string, decimals: number): bigint => {
+  if (!value || Number.isNaN(Number(value))) return 0n;
+  const [whole, frac = ''] = value.split('.');
+  const padded = (frac + '0'.repeat(decimals)).slice(0, decimals);
+  return BigInt(whole || '0') * 10n ** BigInt(decimals) + BigInt(padded || '0');
+};
+
+/** Convert base units (bigint/string) to a display number. */
+export const fromBaseUnits = (value: bigint | string, decimals: number): number =>
+  Number(BigInt(value)) / 10 ** decimals;
+
+export const shortAddr = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
