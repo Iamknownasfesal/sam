@@ -431,9 +431,9 @@ public fun approve_protocol_request_usdc<Pool, CoinIn, SamCoin, RewardCoin, Mid>
 
 /// Claim this reserve's reward emissions and swap them to `CoinIn` via a 2-hop Cetus route:
 /// RewardCoin (A of `reward_pool`) -> Mid (B) -> CoinIn (A of `mid_pool`). Returns the swapped CoinIn;
-/// reward/Mid dust is swept to the caller (keeper). Reward index is read from `reward_index_table`.
+/// reward/Mid dust below the swap floor is kept in the protocol's buffer (never paid to the caller).
 fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
-    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
+    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     global_config: &GlobalConfig,
     reward_pool: &mut CetusPool<RewardCoin, Mid>,
@@ -442,10 +442,10 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
     let mut reward = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
-    // Below a minimum, a 2-hop swap rounds its output to zero (Cetus aborts). Sweep such dust to the
-    // keeper instead of aborting the whole harvest; meaningful reward amounts are swapped into the vault.
+    // Below a minimum, a 2-hop swap rounds its output to zero (Cetus aborts). Keep such dust in the
+    // protocol buffer instead of aborting; meaningful reward amounts are swapped into the vault.
     if (reward.value() < MIN_REWARD_SWAP) {
-        transfer::public_transfer(reward.into_coin(ctx), ctx.sender());
+        buffer_put<RewardCoin>(&mut self.id, reward);
         return balance::zero<CoinIn>()
     };
 
@@ -467,10 +467,10 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
         receipt1,
     );
     reward.join(recv_a1);
-    transfer::public_transfer(reward.into_coin(ctx), ctx.sender());
+    buffer_put<RewardCoin>(&mut self.id, reward);
 
     if (mid.value() < MIN_MID_SWAP) {
-        transfer::public_transfer(mid.into_coin(ctx), ctx.sender());
+        buffer_put<Mid>(&mut self.id, mid);
         return balance::zero<CoinIn>()
     };
 
@@ -492,7 +492,7 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
         receipt2,
     );
     mid.join(recv_b2);
-    transfer::public_transfer(mid.into_coin(ctx), ctx.sender());
+    buffer_put<Mid>(&mut self.id, mid);
 
     coin_in
 }

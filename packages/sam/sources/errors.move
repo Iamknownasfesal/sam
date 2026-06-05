@@ -132,3 +132,9 @@ const EInvalidAllocationConfig: u64 = 16;
 public(package) macro fun invalid_allocation_config(): u64 {
     16
 }
+
+const EZeroSharesMinted: u64 = 17;
+
+public(package) macro fun zero_shares_minted(): u64 {
+    17
+}

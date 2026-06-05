@@ -155,6 +155,10 @@ public(package) fun deposit<CoinIn, SamCoin>(
 
     let sam_amount = state.exchange_rate.add_coin_in_down(coin_value);
 
+    // Reject deposits too small to mint a share (would otherwise round to 0 shares and donate the
+    // deposit to existing holders). Reverts cleanly, undoing the accounting above.
+    assert!(sam_amount > 0, errors::zero_shares_minted!());
+
     events::deposit<CoinIn, SamCoin>(fee, coin_value, sam_amount, tx_context::sender(ctx));
 
     state.treasury.borrow_mut().inner_mut().mint(sam_amount, ctx)
