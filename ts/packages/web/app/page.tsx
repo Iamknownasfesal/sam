@@ -7,7 +7,6 @@ import { Backdrop } from '@/components/Backdrop';
 import { TokenIcon } from '@/components/TokenIcon';
 import { YieldSources } from '@/components/protocols';
 import { CountUp } from '@/components/CountUp';
-import { Ticker } from '@/components/Ticker';
 import { Reveal } from '@/components/Reveal';
 import { useVaults } from '@/lib/hooks';
 import { fmtCompactUsd, fmtPct } from '@/lib/format';
@@ -78,10 +77,6 @@ export default function LandingPage() {
           </Stat>
         </div>
 
-        {/* live yield ticker */}
-        <div className="reveal mt-6" style={{ animationDelay: '360ms' }}>
-          <Ticker vaults={vaults} />
-        </div>
       </section>
 
       {/* featured vaults */}
