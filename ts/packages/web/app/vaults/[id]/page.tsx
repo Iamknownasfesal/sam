@@ -8,6 +8,8 @@ import { SwapCard } from '@/components/SwapCard';
 import { HistoryChart, SectionCard } from '@/components/Charts';
 import { TokenIcon } from '@/components/TokenIcon';
 import { ProtocolIcon } from '@/components/protocols';
+import { IncentiveBanner } from '@/components/IncentiveBanner';
+import { Activity } from '@/components/Activity';
 import { useHistory, useVault } from '@/lib/hooks';
 import type { Allocation, Vault } from '@/lib/api';
 import { fmtCompactUsd, fmtPct, fmtUsd, fromBaseUnits } from '@/lib/format';
@@ -36,7 +38,26 @@ export default function TokenDetailPage() {
               <span className="ml-2 text-[11px] tracking-wider text-[var(--color-accent)] border border-[var(--color-accent)]/30 rounded-full px-2.5 py-0.5">
                 {fmtPct(vault.apy.current)} APY
               </span>
+              {vault.rewards && vault.rewards.length > 0 && (
+                <div className="ml-auto hidden sm:flex items-center gap-1.5">
+                  {vault.rewards.map((r) => (
+                    <span
+                      key={r}
+                      className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-accent)] ring-1 ring-[var(--color-border)]"
+                      title={`Vault harvests ${r} rewards`}
+                    >
+                      +{r}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {vault.incentive && (
+              <div className="reveal mt-4" style={{ animationDelay: '60ms' }}>
+                <IncentiveBanner vault={vault} />
+              </div>
+            )}
 
             <div className="mt-6 grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-6 items-start">
               {/* LEFT column */}
@@ -80,6 +101,8 @@ export default function TokenDetailPage() {
                     those offering the best APY rates receiving a higher share of the pool.
                   </p>
                 </SectionCard>
+
+                <Activity vault={vault} />
               </div>
 
               {/* RIGHT column on desktop; moved to the top on mobile so the swap is reachable first. */}
@@ -137,21 +160,35 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
   return (
     <div className="bg-[var(--color-surface)] p-5">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <ProtocolIcon name={a.protocol} className="h-7 w-7" />
-          <span className="font-semibold capitalize">{a.protocol}</span>
-          <span className="text-xs text-[var(--color-accent)]">{fmtPct(a.allocation, 1)}</span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ProtocolIcon name={a.protocolKind ?? a.protocol} className="h-7 w-7" />
+          <span className="font-semibold truncate">{a.label ?? a.protocol}</span>
+          <span className="text-xs text-[var(--color-accent)] shrink-0">{fmtPct(a.allocation, 1)}</span>
         </div>
-        <div className="text-right text-xs">
+        <div className="text-right text-xs shrink-0">
           <div>{compactAmount(amount)} {underlying}</div>
           <div className="text-[var(--color-muted)]">{fmtCompactUsd(amountUsd)}</div>
         </div>
       </div>
+      {a.rewards && a.rewards.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {a.rewards.map((r) => (
+            <span
+              key={r}
+              title={`Harvests ${r} rewards, swapped to ${underlying}`}
+              className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-accent)] ring-1 ring-[var(--color-border)]"
+            >
+              +{r}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="mt-4 space-y-2 text-xs">
         <KV k="COLLATERAL TYPE" v={underlying} />
-        <KV k="PROTOCOL" v={<span className="capitalize">{a.protocol}</span>} />
+        <KV k="PROTOCOL" v={a.label ?? a.protocol} />
         <KV k="AMOUNT" v={`${compactAmount(amount)} ${underlying}`} />
         <KV k="ALLOCATION" v={fmtPct(a.allocation, 1)} />
+        {a.rewards && a.rewards.length > 0 && <KV k="REWARDS" v={a.rewards.join(', ')} />}
         <KV
           k="APY"
           v={
@@ -195,6 +232,10 @@ function withIdle(vault: Vault): Allocation[] {
   const protocols = vault.allocations.map((a) => ({ ...a, allocation: share(BigInt(a.amount)) }));
   const idleEntry: Allocation = {
     protocol: 'idle',
+    protocolKind: 'idle' as Allocation['protocolKind'],
+    market: null,
+    label: 'Idle',
+    rewards: [],
     adapterId: '',
     amount: idle.toString(),
     allocation: share(idle),

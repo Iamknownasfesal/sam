@@ -26,3 +26,14 @@ export const fromBaseUnits = (value: bigint | string, decimals: number): number 
   Number(BigInt(value)) / 10 ** decimals;
 
 export const shortAddr = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** Compact relative time, e.g. "3m", "5h", "2d". */
+export const timeAgo = (ms: number): string => {
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+};

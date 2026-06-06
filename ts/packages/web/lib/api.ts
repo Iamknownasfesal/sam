@@ -10,11 +10,48 @@ export interface ApyStats {
 }
 
 export interface Allocation {
+  /** Key: 'scallop' | 'suilend:<market>' | 'navi'. */
   protocol: string;
+  /** Base protocol. */
+  protocolKind: 'scallop' | 'suilend' | 'navi';
+  /** Suilend market id ('main'|'ember'|'matrixdock'), or null. */
+  market: string | null;
+  /** Display label, e.g. 'Suilend (Ember)'. */
+  label: string;
+  /** Bonus reward tickers harvested here, e.g. ['BLUE']. */
+  rewards: string[];
   adapterId: string;
   amount: string;
   allocation: number;
   apr: number;
+}
+
+/** A live incentive stream lifting the share price (null when there's no active incentive). */
+export interface Incentive {
+  total: string;
+  released: string;
+  reserve: string;
+  startMs: number;
+  endMs: number;
+  /** Underlying dripped per day. */
+  perDay: number;
+  perDayUsd: number;
+  /** APR the incentive adds on top of base yield (0..1). */
+  aprBoost: number;
+}
+
+export type ActivityKind = 'deposit' | 'withdraw' | 'earnings' | 'rebalance';
+
+export interface ActivityEvent {
+  id: string;
+  vaultId: string;
+  kind: ActivityKind;
+  sender: string | null;
+  coinInAmount: string;
+  samAmount: string;
+  feeTaken: string;
+  ts: number;
+  txDigest: string;
 }
 
 export interface Vault {
@@ -35,6 +72,8 @@ export interface Vault {
   protocolCount: number;
   yieldSources: string[];
   rewards?: string[];
+  /** Active incentive stream, or null. */
+  incentive?: Incentive | null;
   allocations: Allocation[];
   updatedAt: number;
   holders?: number | null;
@@ -84,6 +123,14 @@ export const api = {
   vault: (id: string) => get<Vault>(`/api/vaults/${id}`),
   history: (id: string, range = '1w') =>
     get<HistoryPoint[]>(`/api/vaults/${id}/history?range=${range}`),
+  activity: (id: string, limit = 50, before?: number) =>
+    get<ActivityEvent[]>(
+      `/api/vaults/${id}/activity?limit=${limit}${before ? `&before=${before}` : ''}`,
+    ),
+  userActivity: (address: string, limit = 50, before?: number) =>
+    get<ActivityEvent[]>(
+      `/api/users/${address}/activity?limit=${limit}${before ? `&before=${before}` : ''}`,
+    ),
   tokens: () => get<Token[]>('/api/tokens'),
   quote: (vaultId: string, side: 'buy' | 'redeem', amount: string) =>
     post<Quote>('/api/quote', { vaultId, side, amount }),

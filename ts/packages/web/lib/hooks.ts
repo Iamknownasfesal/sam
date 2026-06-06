@@ -46,3 +46,11 @@ export function useVaults() {
 export function useHistory(id: string, range: string) {
   return useQuery({ queryKey: ['history', id, range], queryFn: () => api.history(id, range) });
 }
+
+export function useActivity(id: string, limit = 20) {
+  return useQuery({
+    queryKey: ['activity', id, limit],
+    queryFn: () => api.activity(id, limit),
+    refetchInterval: 20000,
+  });
+}
