@@ -49,7 +49,6 @@ export function HistoryChart({
   const accessor = (p: HistoryPoint) =>
     metric === 'price' ? p.priceUsd : metric === 'sui' ? p.sharePrice : p.apr * 100;
   const values = points.map(accessor);
-  const peak = values.length ? Math.max(...values) : 0;
   // Span the data covers; if under ~36h, label ticks by time instead of weekday.
   const span = points.length ? points[points.length - 1]!.ts - points[0]!.ts : 0;
   const tickFmt = span > 0 && span < 36 * 3600e3 ? timeLabel : dayLabel;
@@ -76,8 +75,10 @@ export function HistoryChart({
         </div>
       }
     >
-      {metric === 'apy' && peak > 0 && (
-        <div className="px-5 pt-4 text-2xl font-semibold text-[var(--color-fg)]">{peak.toFixed(2)}%</div>
+      {metric === 'apy' && values.length > 0 && (
+        <div className="px-5 pt-4 text-2xl font-semibold text-[var(--color-fg)]">
+          {values[values.length - 1]!.toFixed(2)}%
+        </div>
       )}
       <div className="h-[260px] px-2 pb-2 pt-2">
         {points.length < 2 ? (

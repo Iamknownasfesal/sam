@@ -2,6 +2,7 @@ import type { SamClient } from '@sam/sdk';
 import { IndexerDb, type Snapshot } from './db.js';
 import type { PriceProvider } from './prices.js';
 import type { ProtocolRates } from './rates.js';
+import { SuilendApr } from './suilendApr.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -16,13 +17,16 @@ export interface ApyStats {
 
 export class Indexer {
   private timer: Timer | null = null;
+  private suilendApr: SuilendApr;
 
   constructor(
     private sam: SamClient,
     private db: IndexerDb,
     private prices: PriceProvider,
     private rates?: ProtocolRates,
-  ) {}
+  ) {
+    this.suilendApr = new SuilendApr(sam, prices);
+  }
 
   /** Forward APY = each protocol's supply rate weighted by its share of the vault total. */
   async forwardApy(vaultId: string): Promise<number> {
@@ -30,8 +34,16 @@ export class Indexer {
     const info = await this.sam.getVaultInfo(vaultId);
     const vault = this.sam.vaults().find((v) => v.id === vaultId);
     const rates = await this.rates.forVault(symbolOf(info.coinType, vault?.symbol ?? info.symbol));
+    // Reward-inclusive, stable per-market rates for Suilend (keyed suilend:<market>); otherwise the
+    // fallback below would use the on-chain learned APR, which spikes wildly over short windows right
+    // after a deposit/harvest and pollutes the historical-APY chart.
+    if (vault) Object.assign(rates, await this.suilendApr.forVault(vault).catch(() => ({})));
     const total = Number(info.totalCoinIn) || 1;
-    return info.allocations.reduce((a, x) => a + (Number(x.amount) / total) * (rates[x.protocol] || x.apr), 0);
+    // Clamp the per-protocol fallback so a transient on-chain learned-APR spike can't blow up the blend.
+    return info.allocations.reduce(
+      (a, x) => a + (Number(x.amount) / total) * (rates[x.protocol] ?? Math.min(x.apr, 0.5)),
+      0,
+    );
   }
 
   /** Take one snapshot per configured vault. */
