@@ -4,6 +4,12 @@
 [move]
 version = 4
 
+[pinned.mainnet.CetusClmm]
+source = { local = "../../../vendor/cetus" }
+use_environment = "mainnet"
+manifest_digest = "96DE5C2A6D716E465E4A2D48A3A6983B747F0AC97901EF0A201C89329DC842AB"
+deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1" }
+
 [pinned.mainnet.InterestBPS]
 source = { local = "../../libs/bps" }
 use_environment = "mainnet"
@@ -43,8 +49,8 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.mainnet.SamNaviAdapter]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "2A101243001AEF8E7E569302B5934DED144F0EF1F81A15CC823F5320AF4674E9"
-deps = { InterestMath = "InterestMath", Sam = "Sam", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
+manifest_digest = "B0A9095C4AEFBE750B3ECEEC24F44B1F3709117843619F7EEDBF1E403C338447"
+deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.Sui]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "367fd808279bed26f7c64fc63160062a2ee29ab7" }

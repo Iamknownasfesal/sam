@@ -6,11 +6,12 @@
 /// composed across packages at the PTB level.
 module sam_navi_adapter::navi_adapter;
 
+use cetus_clmm::{config::GlobalConfig, pool::{Self as cetus_pool, Pool as CetusPool}, tick_math};
 use interest_math::fixed18::{Self, Fixed18};
 use lending_core::{
     account::{Self, AccountCap},
     incentive_v2::Incentive as IncentiveV2,
-    incentive_v3::{Self, Incentive},
+    incentive_v3::{Self, Incentive, RewardFund},
     lending,
     pool::{Self, Pool},
     storage::{Self, Storage}
@@ -26,12 +27,24 @@ use sam::{
     wdr::WithdrawRequest
 };
 use sam_apr::apr;
-use std::type_name::{Self, TypeName};
-use sui::{balance::{Self, Balance}, clock::Clock};
+use std::{ascii::String, type_name::{Self, TypeName}};
+use sui::{balance::{Self, Balance}, clock::Clock, coin::Coin, dynamic_field as df, table::{Self, Table}};
 use sui_system::sui_system::SuiSystemState;
 
 /// NAVI supply/borrow indexes are RAY-scaled (1e27).
 const RAY: u256 = 1_000_000_000_000_000_000_000_000_000;
+
+/// Default floor (overridable per adapter via `set_min_reward_redeem`): reward emissions are accumulated
+/// in a per-coin buffer and only redeemed + swapped once they cross this amount. Below it a swap would
+/// round its output to zero, so the reward is kept buffered to compound into the next harvest.
+const DEFAULT_MIN_REWARD_REDEEM: u64 = 1_000_000;
+
+/// A Cetus pool passed to a reward harvest does not match the adapter's admin-configured pool id.
+const EWrongPool: u64 = 0;
+
+/// Dynamic-field key for the accumulated reward buffer. One `Balance<T>` per reward/intermediate coin
+/// type; a heterogeneous, type-keyed map is the one thing a plain field can't hold, so it stays a df.
+public struct RewardBufferKey has copy, drop, store { coin: TypeName }
 
 public struct NaviWitness<phantom SamCoin>() has drop;
 
@@ -44,15 +57,46 @@ public struct NaviAdapter<phantom CoinIn, phantom SamCoin> has key, store {
     account_cap: AccountCap,
     /// NAVI reserve asset id (native USDC = 10, SUI = 0).
     asset: u8,
+    // Reward harvesting config, keyed by RewardCoin type: `reward_pool_table` is its Cetus `RewardCoin/Mid`
+    // pool id; `reward_asset_table` / `reward_rule_table` are the parallel NAVI claim selectors (supplied
+    // asset coin types and reward rule ids). `mid_pool` is the canonical `CoinIn/Mid` pool id. A harvest
+    // passing any other Cetus pool aborts, so funds cannot be routed through an attacker's pool.
+    reward_pool_table: Table<TypeName, ID>,
+    reward_asset_table: Table<TypeName, vector<String>>,
+    reward_rule_table: Table<TypeName, vector<address>>,
+    mid_pool: ID,
+    min_reward_redeem: u64,
     apr: u256,
 }
 
-public fun new<CoinIn, SamCoin>(asset: u8, _: &AdminWitness<SAM>, ctx: &mut TxContext) {
+/// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
+/// the base growth, and snapshotting liquidity); `harvest_reward` folds in any number of rewards, so a
+/// reserve paying several reward tokens is handled by N calls rather than a fixed-arity variant;
+/// `end_approve` reports the combined earnings and records the routing point. It has no abilities, so an
+/// opened approval cannot be dropped without being finalized.
+public struct RewardHarvest<phantom CoinIn> {
+    earnings: Balance<CoinIn>,
+    available: Fixed18,
+    apr: Fixed18,
+    depth: Fixed18,
+}
+
+public fun new<CoinIn, SamCoin>(
+    asset: u8,
+    mid_pool: ID,
+    _: &AdminWitness<SAM>,
+    ctx: &mut TxContext,
+) {
     transfer::public_share_object(NaviAdapter<CoinIn, SamCoin> {
         id: object::new(ctx),
         coin_in: 0,
         account_cap: lending::create_account(ctx),
         asset,
+        reward_pool_table: table::new(ctx),
+        reward_asset_table: table::new(ctx),
+        reward_rule_table: table::new(ctx),
+        mid_pool,
+        min_reward_redeem: DEFAULT_MIN_REWARD_REDEEM,
         apr: 0,
     })
 }
@@ -63,6 +107,67 @@ public fun update_apr<CoinIn, SamCoin>(
     _: &AdminWitness<SAM>,
 ) {
     self.apr = apr;
+}
+
+/// Configure one reward coin: its Cetus `RewardCoin/Mid` pool id and the NAVI claim selectors
+/// (`asset_coin_types` paired with `rule_ids`). Re-calling overwrites the prior config for `RewardCoin`.
+public fun set_reward_config<CoinIn, SamCoin, RewardCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    reward_pool: ID,
+    asset_coin_types: vector<String>,
+    rule_ids: vector<address>,
+    _: &AdminWitness<SAM>,
+) {
+    let key = type_name::with_defining_ids<RewardCoin>();
+    upsert(&mut self.reward_pool_table, key, reward_pool);
+    upsert(&mut self.reward_asset_table, key, asset_coin_types);
+    upsert(&mut self.reward_rule_table, key, rule_ids);
+}
+
+/// Remove a reward coin's config so it can no longer be harvested.
+public fun drop_reward_config<CoinIn, SamCoin, RewardCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    _: &AdminWitness<SAM>,
+) {
+    let key = type_name::with_defining_ids<RewardCoin>();
+    self.reward_pool_table.remove(key);
+    self.reward_asset_table.remove(key);
+    self.reward_rule_table.remove(key);
+}
+
+/// Set the canonical `CoinIn/Mid` Cetus pool id used as the second hop of every reward swap.
+public fun set_mid_pool<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    mid_pool: ID,
+    _: &AdminWitness<SAM>,
+) {
+    self.mid_pool = mid_pool;
+}
+
+/// Admin: set the minimum accumulated reward required before redeeming + swapping.
+public fun set_min_reward_redeem<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    value: u64,
+    _: &AdminWitness<SAM>,
+) {
+    self.min_reward_redeem = value;
+}
+
+/// The configured minimum reward buffer required before redeeming + swapping.
+public fun min_reward_redeem<CoinIn, SamCoin>(self: &NaviAdapter<CoinIn, SamCoin>): u64 {
+    self.min_reward_redeem
+}
+
+/// Admin: seed the reward buffer for `RewardCoin`. The next `harvest_reward` for this coin swaps the
+/// whole accumulated buffer once it crosses the floor, so this lets the reward swap path be exercised on
+/// demand without waiting for protocol emissions to accrue.
+public fun inject_reward<CoinIn, SamCoin, RewardCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    reward: Coin<RewardCoin>,
+    _: &AdminWitness<SAM>,
+) {
+    let buffered = buffer_join_take<RewardCoin>(&mut self.id, reward.into_balance());
+    buffer_put<RewardCoin>(&mut self.id, buffered);
 }
 
 public fun allocate_to_protocol<CoinIn, SamCoin>(
@@ -138,30 +243,21 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
     )
 }
 
-public fun approve_protocol_request<CoinIn, SamCoin>(
+/// Open an approval for a non-staked reserve: learn the realized APR on-chain from NAVI's supply index,
+/// harvest the accrued base growth, and snapshot the reserve's available liquidity + depth. Fold in any
+/// rewards with `harvest_reward`, then finalize with `end_approve`.
+public fun begin_approve<CoinIn, SamCoin>(
     self: &mut NaviAdapter<CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
+    state: &SAMState<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
     storage: &mut Storage,
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-) {
-    let interest_balance = redeem_growth(
-        self,
-        clock,
-        oracle,
-        storage,
-        pool,
-        incentive_v2,
-        incentive_v3,
-    );
-
-    record(self, state, storage, interest_balance, protocol_request, av, ctx);
+): RewardHarvest<CoinIn> {
+    let earnings = redeem_growth(self, clock, oracle, storage, pool, incentive_v2, incentive_v3);
+    self.snapshot(state, storage, earnings)
 }
 
 // === Staked pool (SUI) variants ===
@@ -209,9 +305,11 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
     )
 }
 
-public fun approve_protocol_request_sui<CoinIn, SamCoin>(
+/// Open an approval for the staked SUI reserve: learns the realized APR on-chain and harvests the accrued
+/// growth through the unstake flow. Fold in any reserve rewards with `harvest_reward`, then `end_approve`.
+public fun begin_approve_sui<CoinIn, SamCoin>(
     self: &mut NaviAdapter<CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
+    state: &SAMState<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
     storage: &mut Storage,
@@ -219,11 +317,9 @@ public fun approve_protocol_request_sui<CoinIn, SamCoin>(
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
     system_state: &mut SuiSystemState,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    av: &AllowedVersions,
     ctx: &mut TxContext,
-) {
-    let interest_balance = redeem_growth_sui(
+): RewardHarvest<CoinIn> {
+    let earnings = redeem_growth_sui(
         self,
         clock,
         oracle,
@@ -234,8 +330,57 @@ public fun approve_protocol_request_sui<CoinIn, SamCoin>(
         system_state,
         ctx,
     );
+    self.snapshot(state, storage, earnings)
+}
 
-    record(self, state, storage, interest_balance, protocol_request, av, ctx);
+// === Reward harvesting ===
+
+/// Fold one liquidity-mining reward into the harvest, swapped to `CoinIn` via the 2-hop Cetus route
+/// `RewardCoin -> Mid -> CoinIn`. `reward_pool` is the `RewardCoin/Mid` pool, `mid_pool` the `CoinIn/Mid`
+/// pool, and `reward_fund` the NAVI fund paying `RewardCoin`. Call once per reward token the reserve emits.
+public fun harvest_reward<CoinIn, SamCoin, RewardCoin, Mid>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    harvest: &mut RewardHarvest<CoinIn>,
+    clock: &Clock,
+    storage: &mut Storage,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<RewardCoin, Mid>,
+    mid_pool: &mut CetusPool<CoinIn, Mid>,
+) {
+    let swapped = self.swap_rewards_route<CoinIn, SamCoin, RewardCoin, Mid>(
+        clock,
+        storage,
+        incentive_v3,
+        reward_fund,
+        global_config,
+        reward_pool,
+        mid_pool,
+    );
+    harvest.earnings.join(swapped);
+}
+
+/// Finalize the approval: report the reserve's available liquidity + accumulated earnings onto the shared
+/// request, and record the (apr, depth) routing point so `rebalance_optimal` can weight it.
+public fun end_approve<CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: &mut ProtocolRequest<CoinIn>,
+    harvest: RewardHarvest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let RewardHarvest { earnings, available, apr, depth } = harvest;
+    state.approve_protocol_request(
+        protocol_request,
+        available,
+        apr,
+        earnings,
+        NaviWitness<SamCoin>(),
+        av,
+        ctx,
+    );
+    state.record_point(apr, depth, NaviWitness<SamCoin>(), av);
 }
 
 public fun witness_type<SamCoin>(): TypeName {
@@ -244,32 +389,21 @@ public fun witness_type<SamCoin>(): TypeName {
 
 // === internals ===
 
-/// Reports liquidity + earnings + the (apr, depth) routing point. Shared by both approve variants.
-fun record<CoinIn, SamCoin>(
+/// Build a `RewardHarvest` carrying `earnings`, snapshotting the reserve's available liquidity, depth, and
+/// the learned APR. The `harvest_reward` calls fold rewards into it before `end_approve`.
+fun snapshot<CoinIn, SamCoin>(
     self: &NaviAdapter<CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
+    state: &SAMState<CoinIn, SamCoin>,
     storage: &mut Storage,
-    interest_balance: Balance<CoinIn>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-) {
+    earnings: Balance<CoinIn>,
+): RewardHarvest<CoinIn> {
     let decimals = state.decimals();
-    let available = self.get_available_liquidity(decimals);
-    let depth = self.reserve_depth(storage, decimals);
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        interest_balance,
-        NaviWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    state.record_point(apr, depth, NaviWitness<SamCoin>(), av);
+    RewardHarvest {
+        earnings,
+        available: self.get_available_liquidity(decimals),
+        depth: self.reserve_depth(storage, decimals),
+        apr: self.get_apr(),
+    }
 }
 
 fun redeem_growth<CoinIn, SamCoin>(
@@ -328,6 +462,164 @@ fun redeem_growth_sui<CoinIn, SamCoin>(
         system_state,
         ctx,
     )
+}
+
+/// Claim this reserve's reward emissions of `RewardCoin` and swap them to `CoinIn` via a 2-hop Cetus
+/// route: RewardCoin (A of `reward_pool`) -> Mid (B) -> CoinIn (A of `mid_pool`). Returns the swapped
+/// CoinIn; reward/Mid dust below the swap floor is kept in the buffer (never paid to the caller).
+fun swap_rewards_route<CoinIn, SamCoin, RewardCoin, Mid>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    storage: &mut Storage,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<RewardCoin, Mid>,
+    mid_pool: &mut CetusPool<CoinIn, Mid>,
+): Balance<CoinIn> {
+    let reward_key = type_name::with_defining_ids<RewardCoin>();
+    assert!(object::id(reward_pool) == *self.reward_pool_table.borrow(reward_key), EWrongPool);
+    assert!(object::id(mid_pool) == self.mid_pool, EWrongPool);
+
+    let claimed = self.claim_rewards<CoinIn, SamCoin, RewardCoin>(clock, storage, incentive_v3, reward_fund);
+    let min_swap = self.min_reward_redeem;
+    // Accumulate the newly claimed reward into the per-coin buffer and swap the WHOLE buffer once it
+    // crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts), so it stays
+    // buffered to compound into the next harvest rather than being lost.
+    let mut reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
+    if (reward.value() < min_swap) {
+        buffer_put<RewardCoin>(&mut self.id, reward);
+        return balance::zero<CoinIn>()
+    };
+
+    // hop 1: RewardCoin -> Mid; any RewardCoin not consumed stays in its buffer.
+    let mid = swap_a_to_b<RewardCoin, Mid>(global_config, reward_pool, &mut reward, clock);
+    buffer_put<RewardCoin>(&mut self.id, reward);
+
+    // Accumulate the Mid leg the same way; swap to CoinIn only once it crosses the floor.
+    let mut mid_total = buffer_join_take<Mid>(&mut self.id, mid);
+    if (mid_total.value() < min_swap) {
+        buffer_put<Mid>(&mut self.id, mid_total);
+        return balance::zero<CoinIn>()
+    };
+
+    // hop 2: Mid -> CoinIn; any Mid not consumed stays in its buffer.
+    let coin_in = swap_b_to_a<CoinIn, Mid>(global_config, mid_pool, &mut mid_total, clock);
+    buffer_put<Mid>(&mut self.id, mid_total);
+
+    coin_in
+}
+
+/// Claim the accrued `RewardCoin` emissions for this adapter's NAVI account using the admin-configured
+/// (asset coin types, rule ids) selectors.
+fun claim_rewards<CoinIn, SamCoin, RewardCoin>(
+    self: &NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    storage: &mut Storage,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+): Balance<RewardCoin> {
+    // Claiming for an account with no supply position aborts, so skip when the position is empty
+    // (e.g. the very first approve, before any deposit has been allocated to NAVI).
+    if (self.coin_in == 0) {
+        return balance::zero<RewardCoin>()
+    };
+
+    let key = type_name::with_defining_ids<RewardCoin>();
+    incentive_v3::claim_reward_with_account_cap<RewardCoin>(
+        clock,
+        incentive_v3,
+        storage,
+        reward_fund,
+        *self.reward_asset_table.borrow(key),
+        *self.reward_rule_table.borrow(key),
+        &self.account_cap,
+    )
+}
+
+/// Exact-in swap of the whole of `input` from A to B on `pool` (a2b). Returns the B output; any A not
+/// consumed by the swap is joined back into `input` for the caller to handle.
+fun swap_a_to_b<A, B>(
+    global_config: &GlobalConfig,
+    pool: &mut CetusPool<A, B>,
+    input: &mut Balance<A>,
+    clock: &Clock,
+): Balance<B> {
+    let (recv_a, recv_b, receipt) = cetus_pool::flash_swap<A, B>(
+        global_config,
+        pool,
+        true,
+        true,
+        input.value(),
+        tick_math::min_sqrt_price(),
+        clock,
+    );
+    cetus_pool::repay_flash_swap<A, B>(
+        global_config,
+        pool,
+        input.split(cetus_pool::swap_pay_amount(&receipt)),
+        balance::zero<B>(),
+        receipt,
+    );
+    input.join(recv_a);
+    recv_b
+}
+
+/// Exact-in swap of the whole of `input` from B to A on `pool` (b2a). Returns the A output; any B not
+/// consumed by the swap is joined back into `input` for the caller to handle.
+fun swap_b_to_a<A, B>(
+    global_config: &GlobalConfig,
+    pool: &mut CetusPool<A, B>,
+    input: &mut Balance<B>,
+    clock: &Clock,
+): Balance<A> {
+    let (recv_a, recv_b, receipt) = cetus_pool::flash_swap<A, B>(
+        global_config,
+        pool,
+        false,
+        true,
+        input.value(),
+        tick_math::max_sqrt_price(),
+        clock,
+    );
+    cetus_pool::repay_flash_swap<A, B>(
+        global_config,
+        pool,
+        balance::zero<A>(),
+        input.split(cetus_pool::swap_pay_amount(&receipt)),
+        receipt,
+    );
+    input.join(recv_b);
+    recv_a
+}
+
+/// Remove the accumulated buffer for `T` (zero if none) and join `incoming` into it.
+fun buffer_join_take<T>(id: &mut UID, incoming: Balance<T>): Balance<T> {
+    let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
+    let mut buf = if (df::exists(id, key)) {
+        df::remove<RewardBufferKey, Balance<T>>(id, key)
+    } else {
+        balance::zero<T>()
+    };
+    buf.join(incoming);
+    buf
+}
+
+/// Store the buffer back (dropping it if empty).
+fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
+    if (bal.value() == 0) {
+        bal.destroy_zero();
+        return
+    };
+    df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
+}
+
+/// `table::add` aborts on a duplicate key, so replace any existing entry before inserting.
+fun upsert<V: store + drop>(t: &mut Table<TypeName, V>, key: TypeName, value: V) {
+    if (t.contains(key)) {
+        t.remove(key);
+    };
+    t.add(key, value);
 }
 
 /// Learns the realized APR on-chain from NAVI's supply index (RAY-scaled, rises with yield) and returns
