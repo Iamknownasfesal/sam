@@ -54,3 +54,13 @@ export function useActivity(id: string, limit = 20) {
     refetchInterval: 20000,
   });
 }
+
+/** A connected user's deposit/withdraw history across all vaults. */
+export function useUserActivity(address: string | undefined, limit = 50) {
+  return useQuery({
+    queryKey: ['userActivity', address, limit],
+    queryFn: () => api.userActivity(address!, limit),
+    enabled: !!address,
+    refetchInterval: 20000,
+  });
+}

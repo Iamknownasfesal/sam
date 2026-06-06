@@ -6,6 +6,9 @@ import { CloverMark } from '@/components/Clover';
 import { Backdrop } from '@/components/Backdrop';
 import { TokenIcon } from '@/components/TokenIcon';
 import { YieldSources } from '@/components/protocols';
+import { CountUp } from '@/components/CountUp';
+import { Ticker } from '@/components/Ticker';
+import { Reveal } from '@/components/Reveal';
 import { useVaults } from '@/lib/hooks';
 import { fmtCompactUsd, fmtPct } from '@/lib/format';
 
@@ -53,16 +56,31 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="reveal hidden md:block" style={{ animationDelay: '120ms' }}>
-            <CloverMark size={224} />
+            <div className="float-slow">
+              <CloverMark size={224} />
+            </div>
           </div>
         </div>
 
         {/* live protocol stats strip */}
         <div className="reveal mt-16 grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-xl glass" style={{ animationDelay: '300ms' }}>
-          <Stat label="TOTAL VALUE LOCKED" value={fmtCompactUsd(tvl)} />
-          <Stat label="TOP APY" value={fmtPct(topApy)} accent />
-          <Stat label="SMART ASSETS" value={vaults ? String(vaults.length) : '-'} />
-          <Stat label="YIELD SOURCES" value="3" />
+          <Stat label="TOTAL VALUE LOCKED">
+            <CountUp value={tvl} prefix="$" decimals={2} />
+          </Stat>
+          <Stat label="TOP APY" accent>
+            <CountUp value={topApy * 100} suffix="%" decimals={2} />
+          </Stat>
+          <Stat label="SMART ASSETS">
+            <CountUp value={vaults?.length ?? 0} decimals={0} />
+          </Stat>
+          <Stat label="YIELD SOURCES">
+            <CountUp value={3} decimals={0} />
+          </Stat>
+        </div>
+
+        {/* live yield ticker */}
+        <div className="reveal mt-6" style={{ animationDelay: '360ms' }}>
+          <Ticker vaults={vaults} />
         </div>
       </section>
 
@@ -77,11 +95,10 @@ export default function LandingPage() {
           </div>
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {vaults?.map((v, i) => (
+              <Reveal key={v.id} delay={i * 70}>
               <Link
-                key={v.id}
                 href={`/vaults/${v.id}`}
-                className="reveal glass glass-hover rounded-xl p-5"
-                style={{ animationDelay: `${360 + i * 70}ms` }}
+                className="glass glass-hover rounded-xl p-5 block h-full"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -101,6 +118,7 @@ export default function LandingPage() {
                   </div>
                 </div>
               </Link>
+              </Reveal>
             ))}
           </div>
         </div>
@@ -109,11 +127,11 @@ export default function LandingPage() {
   );
 }
 
-function Stat({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+function Stat({ label, accent, children }: { label: string; accent?: boolean; children: React.ReactNode }) {
   return (
     <div className="bg-[var(--color-surface)]/60 px-5 py-4">
       <div className="text-[10px] tracking-[0.15em] text-[var(--color-muted)]">{label}</div>
-      <div className={`mt-1.5 text-xl font-semibold ${accent ? 'text-[var(--color-accent)]' : ''}`}>{value}</div>
+      <div className={`mt-1.5 text-xl font-semibold ${accent ? 'text-[var(--color-accent)]' : ''}`}>{children}</div>
     </div>
   );
 }

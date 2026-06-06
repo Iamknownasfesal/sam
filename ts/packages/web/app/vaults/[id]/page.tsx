@@ -10,6 +10,7 @@ import { TokenIcon } from '@/components/TokenIcon';
 import { ProtocolIcon } from '@/components/protocols';
 import { IncentiveBanner } from '@/components/IncentiveBanner';
 import { Activity } from '@/components/Activity';
+import { Skeleton } from '@/components/Skeleton';
 import { useHistory, useVault } from '@/lib/hooks';
 import type { Allocation, Vault } from '@/lib/api';
 import { fmtCompactUsd, fmtPct, fmtUsd, fromBaseUnits } from '@/lib/format';
@@ -29,7 +30,20 @@ export default function TokenDetailPage() {
         </Link>
 
         {isLoading || !vault ? (
-          <p className="mt-10 text-[var(--color-muted)] animate-pulse">Loading vault…</p>
+          <div className="mt-6 space-y-6">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-9 w-9 rounded-full" />
+              <Skeleton className="h-7 w-32" />
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] gap-6">
+              <div className="space-y-6">
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-[260px] w-full rounded-xl" />
+                <Skeleton className="h-40 w-full rounded-xl" />
+              </div>
+              <Skeleton className="h-80 w-full rounded-xl" />
+            </div>
+          </div>
         ) : (
           <>
             <div className="reveal mt-4 flex items-center gap-3" style={{ animationDelay: '30ms' }}>

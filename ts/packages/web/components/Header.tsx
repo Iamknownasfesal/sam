@@ -9,6 +9,7 @@ import { ConnectWallet } from '@/components/ConnectWallet';
 const NAV = [
   { href: '/buy', label: 'BUY/REDEEM' },
   { href: '/earn', label: 'EARN' },
+  { href: '/portfolio', label: 'PORTFOLIO' },
 ];
 
 export function Header() {
