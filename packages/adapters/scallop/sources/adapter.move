@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
-module sam_adapters::scallop_adapter;
+module sam_scallop::scallop_adapter;
 
 use interest_math::fixed18::{Self, Fixed18};
 use math::u64;

@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
-module sam_adapters::suilend_adapter;
+module sam_suilend::suilend_adapter;
 
 use cetus_clmm::{config::GlobalConfig, pool::{Self, Pool as CetusPool}, tick_math};
-use interest_math::fixed18::{Self, Fixed18};
-use math::u64;
+use interest_math::{fixed18::{Self, Fixed18}, u64};
 use sam::{
     acl::AdminWitness,
     ptr::ProtocolRequest,
@@ -22,24 +21,19 @@ use sui::{balance::{Self, Balance}, clock::Clock, coin::Coin, dynamic_field as d
 use sui_system::sui_system::SuiSystemState;
 use suilend::{decimal, lending_market::{ObligationOwnerCap, LendingMarket, RateLimiterExemption}};
 
-/// Reward/intermediate amounts below these (9-decimal LSTs) are dust whose 2-hop swap rounds to zero;
-/// they're swept to the keeper rather than aborting the harvest. ~0.001 of the token.
-const MIN_REWARD_SWAP: u64 = 1_000_000;
-const MIN_MID_SWAP: u64 = 1_000_000;
-
 /// Default floor (overridable per adapter via `set_min_reward_redeem`): reward emissions are accumulated
-/// in a per-coin buffer and only redeemed + swapped once they cross this amount; below it the reward
-/// would swap to zero USDC and is instead kept in the protocol to compound into the next harvest.
-/// ~0.001 sSUI.
+/// in a per-coin buffer and only redeemed + swapped once they cross this amount. Below it a swap would
+/// round its output to zero, so the reward is kept in the protocol to compound into the next harvest.
 const DEFAULT_MIN_REWARD_REDEEM: u64 = 1_000_000;
 
-/// Dynamic-field key for the accumulated reward buffer, one entry per coin type.
+/// A Cetus pool passed to a reward harvest does not match the adapter's admin-configured pool id.
+const EWrongPool: u64 = 0;
+
+/// Dynamic-field key for the accumulated reward buffer. One `Balance<T>` per reward/intermediate coin
+/// type; a heterogeneous, type-keyed map is the one thing a plain field can't hold, so it stays a df.
 public struct RewardBufferKey has copy, drop, store { coin: TypeName }
 
-/// Dynamic-field key for the (admin-settable) minimum reward buffer required before redeeming + swapping.
-public struct MinRewardRedeemKey has copy, drop, store {}
-
-public struct SuilendWitness<phantom SamCoin>() has drop;
+public struct SuilendWitness<phantom Pool, phantom SamCoin>() has drop;
 
 public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has key, store {
     id: UID,
@@ -47,16 +41,33 @@ public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
     obligation_owner_cap: ObligationOwnerCap<Pool>,
     reserve_array_index: u64,
     reward_index_table: Table<TypeName, u64>,
+    // Reward harvesting only accepts these admin-set Cetus pools: `reward_pool_table` maps each
+    // RewardCoin to its `RewardCoin/Mid` pool id, and `mid_pool` is the canonical `CoinIn/Mid` pool id.
+    // A harvest passing any other pool aborts, so funds cannot be routed through an attacker's pool.
     reward_pool_table: Table<TypeName, ID>,
+    mid_pool: ID,
+    min_reward_redeem: u64,
     apr: u256,
+}
+
+/// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
+/// the base growth, and snapshotting liquidity); `harvest_reward` / `harvest_reward_lst` fold in any
+/// number of rewards, so a reserve paying several reward tokens is handled by N calls rather than a
+/// fixed-arity variant; `end_approve` reports the combined earnings and records the routing point. It has
+/// no abilities, so an opened approval cannot be dropped without being finalized.
+public struct RewardHarvest<phantom Pool, phantom CoinIn> {
+    earnings: Balance<CoinIn>,
+    available: Fixed18,
+    apr: Fixed18,
+    depth: Fixed18,
 }
 
 public fun new<Pool, CoinIn, SamCoin>(
     lending_market: &mut LendingMarket<Pool>,
     reserve_array_index: u64,
+    mid_pool: ID,
     reward_index_table_keys: vector<TypeName>,
     reward_index_table_values: vector<u64>,
-    reward_pool_table_keys: vector<TypeName>,
     reward_pool_table_values: vector<ID>,
     _: &AdminWitness<SAM>,
     ctx: &mut TxContext,
@@ -67,8 +78,7 @@ public fun new<Pool, CoinIn, SamCoin>(
     reward_index_table_keys.zip_do!(reward_index_table_values, |key, value| {
         reward_index_table.add(key, value);
     });
-
-    reward_pool_table_keys.zip_do!(reward_pool_table_values, |key, value| {
+    reward_index_table_keys.zip_do!(reward_pool_table_values, |key, value| {
         reward_pool_table.add(key, value);
     });
 
@@ -79,40 +89,43 @@ public fun new<Pool, CoinIn, SamCoin>(
         reserve_array_index,
         reward_index_table,
         reward_pool_table,
+        mid_pool,
+        min_reward_redeem: DEFAULT_MIN_REWARD_REDEEM,
         apr: 0,
     })
 }
 
+/// Replace the reward config: drop `old_type_names_to_drop`, then for each `reward_index_table_keys[i]`
+/// set its emission slot index (`reward_index_table_values[i]`) and its canonical `RewardCoin/Mid` Cetus
+/// pool id (`reward_pool_table_values[i]`).
 public fun set_reward_index_table<Pool, CoinIn, SamCoin>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
     old_type_names_to_drop: vector<TypeName>,
     reward_index_table_keys: vector<TypeName>,
     reward_index_table_values: vector<u64>,
+    reward_pool_table_values: vector<ID>,
     _: &AdminWitness<SAM>,
 ) {
     old_type_names_to_drop.do!(|key| {
         self.reward_index_table.remove(key);
+        self.reward_pool_table.remove(key);
     });
 
     reward_index_table_keys.zip_do!(reward_index_table_values, |key, value| {
         self.reward_index_table.add(key, value);
     });
-}
-
-public fun set_reward_pool_table<Pool, CoinIn, SamCoin>(
-    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    old_type_names_to_drop: vector<TypeName>,
-    reward_pool_table_keys: vector<TypeName>,
-    reward_pool_table_values: vector<ID>,
-    _: &AdminWitness<SAM>,
-) {
-    old_type_names_to_drop.do!(|key| {
-        self.reward_pool_table.remove(key);
-    });
-
-    reward_pool_table_keys.zip_do!(reward_pool_table_values, |key, value| {
+    reward_index_table_keys.zip_do!(reward_pool_table_values, |key, value| {
         self.reward_pool_table.add(key, value);
     });
+}
+
+/// Set the canonical `CoinIn/Mid` Cetus pool id used as the second hop of every reward swap.
+public fun set_mid_pool<Pool, CoinIn, SamCoin>(
+    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
+    mid_pool: ID,
+    _: &AdminWitness<SAM>,
+) {
+    self.mid_pool = mid_pool;
 }
 
 public fun update_apr<Pool, CoinIn, SamCoin>(
@@ -147,7 +160,7 @@ public fun withdraw_wdr<Pool, CoinIn, SamCoin>(
             amount,
             ctx,
         ),
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     )
@@ -177,7 +190,7 @@ public fun withdraw_rbr<Pool, CoinIn, SamCoin>(
             amount,
             ctx,
         ),
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     )
@@ -215,7 +228,7 @@ public fun withdraw_rbr_sui<Pool, SamCoin>(
     state.fill_rebalance_request(
         rebalance_request,
         redeemed,
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     )
@@ -232,7 +245,7 @@ public fun allocate_to_protocol<Pool, CoinIn, SamCoin>(
 ) {
     let coin_in = state.allocate_to_protocol(
         rebalance_request,
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     );
@@ -255,150 +268,73 @@ public fun allocate_to_protocol<Pool, CoinIn, SamCoin>(
     )
 }
 
-public fun approve_protocol_request<Pool, CoinIn, SamCoin, RewardCoin>(
+/// Learn the realized APR on-chain from Suilend's cToken ratio, which rises with yield independently of
+/// our deposits/withdrawals/harvests. Shared head of the non-staked, APR-learning approve paths.
+fun learn_apr_from_ratio<Pool, CoinIn, SamCoin>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    global_config: &GlobalConfig,
-    pool: &mut CetusPool<CoinIn, RewardCoin>,
+    lending_market: &LendingMarket<Pool>,
     clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-): Coin<RewardCoin> {
-    let (mut receive_a, receive_b) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
-        lending_market,
-        global_config,
-        pool,
-        clock,
-        ctx,
-    );
-
-    let redeemed = self.redeem_growth(
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        ctx,
-    );
-
-    receive_a.join(redeemed);
-
-    let available = self.get_available_liquidity(lending_market, state.decimals());
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        receive_a,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    receive_b.into_coin(ctx)
-}
-
-public fun approve_protocol_request_no_rewards<Pool, CoinIn, SamCoin>(
-    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-) {
-    let redeemed = self.redeem_growth(
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        ctx,
-    );
-
-    let available = self.get_available_liquidity(lending_market, state.decimals());
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        redeemed,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-}
-
-/// Non-staked reserve approve for the allocator (e.g. the USDC reserve): learns the realized APR
-/// on-chain from the cToken ratio, harvests the accrued growth, reports liquidity + earnings, and
-/// records the (apr, depth) routing point so `rebalance_optimal` can weight this protocol.
-public fun approve_protocol_request_point<Pool, CoinIn, SamCoin>(
-    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
 ) {
     let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
-    let now = clock.timestamp_ms();
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, decimal::to_scaled_val(ctoken_ratio), now);
-
-    let redeemed = self.redeem_growth(
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        ctx,
-    );
-
-    let decimals = state.decimals();
-    let available = self.get_available_liquidity(lending_market, decimals);
-    let depth = fixed18::u64_to_fixed18(
-        lending_market.reserve<Pool, CoinIn>().available_amount(),
-        decimals,
-    );
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        redeemed,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    state.record_point(apr, depth, SuilendWitness<SamCoin>(), av);
+    self.apr =
+        apr::update_apr_from_ratio(
+            &mut self.id,
+            self.apr,
+            decimal::to_scaled_val(ctoken_ratio),
+            clock.timestamp_ms(),
+        );
 }
 
-/// Non-staked reserve approve that ALSO harvests the reserve's liquidity-mining rewards (e.g. the
-/// USDC reserve emits SpringSUI/sSUI). The reward is claimed and swapped to the vault's underlying via
-/// a 2-hop Cetus route (RewardCoin -> Mid -> CoinIn, e.g. sSUI -> SUI -> USDC), since there's no direct
-/// reward/underlying pool. Learns the base APR on-chain, reports base growth + swapped rewards as
-/// earnings, and records the routing point.
-public fun approve_protocol_request_usdc<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
+/// Open an approval for a non-staked reserve: learn the realized APR on-chain from the cToken ratio,
+/// harvest the accrued base growth, and snapshot the reserve's available liquidity + depth. Fold in
+/// rewards with `harvest_reward*`, then finalize with `end_approve`.
+public fun begin_approve<Pool, CoinIn, SamCoin>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
+    state: &SAMState<CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
+    clock: &Clock,
+    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
+    ctx: &mut TxContext,
+): RewardHarvest<Pool, CoinIn> {
+    self.learn_apr_from_ratio(lending_market, clock);
+    let earnings = self.redeem_growth(lending_market, clock, rate_limiter_exemption, ctx);
+    self.snapshot(state, lending_market, earnings)
+}
+
+/// Build a `RewardHarvest` carrying `earnings`, snapshotting the reserve's available liquidity, depth, and
+/// the learned APR. The `harvest_reward*` functions fold rewards into it before `end_approve`.
+fun snapshot<Pool, CoinIn, SamCoin>(
+    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
+    state: &SAMState<CoinIn, SamCoin>,
+    lending_market: &LendingMarket<Pool>,
+    earnings: Balance<CoinIn>,
+): RewardHarvest<Pool, CoinIn> {
+    let decimals = state.decimals();
+    RewardHarvest {
+        earnings,
+        available: self.get_available_liquidity(lending_market, decimals),
+        depth: fixed18::u64_to_fixed18(
+            lending_market.reserve<Pool, CoinIn>().available_amount(),
+            decimals,
+        ),
+        apr: self.get_apr(),
+    }
+}
+
+/// Fold one liquidity-mining reward into the harvest, swapped to `CoinIn` via the 2-hop Cetus route
+/// `RewardCoin -> Mid -> CoinIn`. `reward_pool` is the `RewardCoin/Mid` pool and `mid_pool` the
+/// `CoinIn/Mid` pool. Call once per reward token the reserve emits.
+public fun harvest_reward<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
+    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
+    harvest: &mut RewardHarvest<Pool, CoinIn>,
+    lending_market: &mut LendingMarket<Pool>,
     global_config: &GlobalConfig,
     reward_pool: &mut CetusPool<RewardCoin, Mid>,
     mid_pool: &mut CetusPool<CoinIn, Mid>,
     clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
-    let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
-    let now = clock.timestamp_ms();
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, decimal::to_scaled_val(ctoken_ratio), now);
-
-    let mut earnings = self.swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
+    let swapped = self.swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
         lending_market,
         global_config,
         reward_pool,
@@ -406,27 +342,85 @@ public fun approve_protocol_request_usdc<Pool, CoinIn, SamCoin, RewardCoin, Mid>
         clock,
         ctx,
     );
-    earnings.join(self.redeem_growth(lending_market, clock, rate_limiter_exemption, ctx));
+    harvest.earnings.join(swapped);
+}
 
-    let decimals = state.decimals();
-    let available = self.get_available_liquidity(lending_market, decimals);
-    let depth = fixed18::u64_to_fixed18(
-        lending_market.reserve<Pool, CoinIn>().available_amount(),
-        decimals,
-    );
-    let apr = self.get_apr();
-
+/// Finalize the approval: report the reserve's available liquidity + accumulated earnings onto the
+/// shared request, and record the (apr, depth) routing point so `rebalance_optimal` can weight it.
+public fun end_approve<Pool, CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: &mut ProtocolRequest<CoinIn>,
+    harvest: RewardHarvest<Pool, CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let RewardHarvest { earnings, available, apr, depth } = harvest;
     state.approve_protocol_request(
         protocol_request,
         available,
         apr,
         earnings,
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     );
+    state.record_point(apr, depth, SuilendWitness<Pool, SamCoin>(), av);
+}
 
-    state.record_point(apr, depth, SuilendWitness<SamCoin>(), av);
+/// Exact-in swap of the whole of `input` from A to B on `pool` (a2b). Returns the B output; any A not
+/// consumed by the swap is joined back into `input` for the caller to handle.
+fun swap_a_to_b<A, B>(
+    global_config: &GlobalConfig,
+    pool: &mut CetusPool<A, B>,
+    input: &mut Balance<A>,
+    clock: &Clock,
+): Balance<B> {
+    let (recv_a, recv_b, receipt) = pool::flash_swap<A, B>(
+        global_config,
+        pool,
+        true,
+        true,
+        input.value(),
+        tick_math::min_sqrt_price(),
+        clock,
+    );
+    pool::repay_flash_swap<A, B>(
+        global_config,
+        pool,
+        input.split(pool::swap_pay_amount(&receipt)),
+        balance::zero<B>(),
+        receipt,
+    );
+    input.join(recv_a);
+    recv_b
+}
+
+/// Exact-in swap of the whole of `input` from B to A on `pool` (b2a). Returns the A output; any B not
+/// consumed by the swap is joined back into `input` for the caller to handle.
+fun swap_b_to_a<A, B>(
+    global_config: &GlobalConfig,
+    pool: &mut CetusPool<A, B>,
+    input: &mut Balance<B>,
+    clock: &Clock,
+): Balance<A> {
+    let (recv_a, recv_b, receipt) = pool::flash_swap<A, B>(
+        global_config,
+        pool,
+        false,
+        true,
+        input.value(),
+        tick_math::max_sqrt_price(),
+        clock,
+    );
+    pool::repay_flash_swap<A, B>(
+        global_config,
+        pool,
+        balance::zero<A>(),
+        input.split(pool::swap_pay_amount(&receipt)),
+        receipt,
+    );
+    input.join(recv_b);
+    recv_a
 }
 
 /// Claim this reserve's reward emissions and swap them to `CoinIn` via a 2-hop Cetus route:
@@ -441,86 +435,58 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
-    let mut reward = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
-    // Below a minimum, a 2-hop swap rounds its output to zero (Cetus aborts). Keep such dust in the
-    // protocol buffer instead of aborting; meaningful reward amounts are swapped into the vault.
-    if (reward.value() < MIN_REWARD_SWAP) {
+    assert!(
+        object::id(reward_pool) == *self.reward_pool_table.borrow(type_name::with_defining_ids<RewardCoin>()),
+        EWrongPool,
+    );
+    assert!(object::id(mid_pool) == self.mid_pool, EWrongPool);
+
+    let claimed = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
+    let min_swap = self.min_reward_redeem;
+    // Accumulate the newly claimed reward into the per-coin buffer and swap the WHOLE buffer once it
+    // crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts), so it stays
+    // buffered to compound into the next harvest rather than being lost.
+    let mut reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
+    if (reward.value() < min_swap) {
         buffer_put<RewardCoin>(&mut self.id, reward);
         return balance::zero<CoinIn>()
     };
 
-    // hop 1: RewardCoin (A) -> Mid (B)
-    let (recv_a1, mut mid, receipt1) = pool::flash_swap<RewardCoin, Mid>(
-        global_config,
-        reward_pool,
-        true,
-        true,
-        reward.value(),
-        tick_math::min_sqrt_price(),
-        clock,
-    );
-    pool::repay_flash_swap<RewardCoin, Mid>(
-        global_config,
-        reward_pool,
-        reward.split(pool::swap_pay_amount(&receipt1)),
-        balance::zero<Mid>(),
-        receipt1,
-    );
-    reward.join(recv_a1);
+    // hop 1: RewardCoin -> Mid; any RewardCoin not consumed stays in its buffer.
+    let mid = swap_a_to_b<RewardCoin, Mid>(global_config, reward_pool, &mut reward, clock);
     buffer_put<RewardCoin>(&mut self.id, reward);
 
-    if (mid.value() < MIN_MID_SWAP) {
-        buffer_put<Mid>(&mut self.id, mid);
+    // Accumulate the Mid leg the same way; swap to CoinIn only once it crosses the floor.
+    let mut mid_total = buffer_join_take<Mid>(&mut self.id, mid);
+    if (mid_total.value() < min_swap) {
+        buffer_put<Mid>(&mut self.id, mid_total);
         return balance::zero<CoinIn>()
     };
 
-    // hop 2: Mid (B) -> CoinIn (A)
-    let (coin_in, recv_b2, receipt2) = pool::flash_swap<CoinIn, Mid>(
-        global_config,
-        mid_pool,
-        false,
-        true,
-        mid.value(),
-        tick_math::max_sqrt_price(),
-        clock,
-    );
-    pool::repay_flash_swap<CoinIn, Mid>(
-        global_config,
-        mid_pool,
-        balance::zero<CoinIn>(),
-        mid.split(pool::swap_pay_amount(&receipt2)),
-        receipt2,
-    );
-    mid.join(recv_b2);
-    buffer_put<Mid>(&mut self.id, mid);
+    // hop 2: Mid -> CoinIn; any Mid not consumed stays in its buffer.
+    let coin_in = swap_b_to_a<CoinIn, Mid>(global_config, mid_pool, &mut mid_total, clock);
+    buffer_put<Mid>(&mut self.id, mid_total);
 
     coin_in
 }
 
-/// Reward harvest via the LST redeem route: claim `RewardCoin` (a SUI LST such as SpringSUI), accumulate
-/// it in the per-coin buffer, and once the buffer crosses `MIN_REWARD_REDEEM` redeem it back to SUI
-/// (1:1 unstake, no thin-pool dependency or dust abort) and swap SUI -> CoinIn (USDC) via Cetus. Below
-/// the floor the reward stays buffered in the protocol to compound into the next harvest, so nothing is
-/// paid out to the keeper. `mid_pool` is the CoinIn/SUI Cetus pool.
-public fun approve_protocol_request_usdc_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
+/// Fold an LST reward into the harvest via the redeem route: claim `RewardCoin` (a SUI liquid-staking
+/// token), accumulate it in the per-coin buffer, and once the buffer crosses the floor redeem it back to
+/// SUI (1:1 unstake, no thin-pool dependency or dust abort) and swap SUI -> CoinIn via Cetus. Below the
+/// floor it stays buffered to compound into the next harvest. `lst_info` is the liquid-staking object for
+/// `RewardCoin`; `mid_pool` is the CoinIn/SUI pool.
+public fun harvest_reward_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
+    harvest: &mut RewardHarvest<Pool, CoinIn>,
     lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
     global_config: &GlobalConfig,
     lst_info: &mut LiquidStakingInfo<RewardCoin>,
     system_state: &mut SuiSystemState,
     mid_pool: &mut CetusPool<CoinIn, SUI>,
     clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
-    let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
-    let now = clock.timestamp_ms();
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, decimal::to_scaled_val(ctoken_ratio), now);
-
-    let mut earnings = self.redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin>(
+    let swapped = self.redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin>(
         lending_market,
         global_config,
         lst_info,
@@ -529,27 +495,7 @@ public fun approve_protocol_request_usdc_lst<Pool, CoinIn, SamCoin, RewardCoin: 
         clock,
         ctx,
     );
-    earnings.join(self.redeem_growth(lending_market, clock, rate_limiter_exemption, ctx));
-
-    let decimals = state.decimals();
-    let available = self.get_available_liquidity(lending_market, decimals);
-    let depth = fixed18::u64_to_fixed18(
-        lending_market.reserve<Pool, CoinIn>().available_amount(),
-        decimals,
-    );
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        earnings,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    state.record_point(apr, depth, SuilendWitness<SamCoin>(), av);
+    harvest.earnings.join(swapped);
 }
 
 /// Claim + buffer the LST reward; redeem and swap to CoinIn once the buffer is large enough.
@@ -563,9 +509,11 @@ fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
+    assert!(object::id(mid_pool) == self.mid_pool, EWrongPool);
+
     let claimed = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
-    let min_redeem = min_reward_redeem(&self.id);
-    let mut reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
+    let min_redeem = self.min_reward_redeem;
+    let reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
 
     // Below the floor, keep accumulating in the protocol (do not pay out to the keeper).
     if (reward.value() < min_redeem) {
@@ -577,25 +525,8 @@ fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     let mut sui = liquid_staking::redeem<RewardCoin>(lst_info, reward.into_coin(ctx), system_state, ctx)
         .into_balance();
 
-    // hop 2: SUI -> CoinIn (USDC) on the CoinIn/SUI Cetus pool (SUI is the B side, so a2b = false).
-    let (coin_in, recv_b, receipt) = pool::flash_swap<CoinIn, SUI>(
-        global_config,
-        mid_pool,
-        false,
-        true,
-        sui.value(),
-        tick_math::max_sqrt_price(),
-        clock,
-    );
-    pool::repay_flash_swap<CoinIn, SUI>(
-        global_config,
-        mid_pool,
-        balance::zero<CoinIn>(),
-        sui.split(pool::swap_pay_amount(&receipt)),
-        receipt,
-    );
-    sui.join(recv_b);
-    // Any SUI left over from the exact-in swap stays in the protocol's SUI buffer (never paid out).
+    // hop 2: SUI -> CoinIn on the CoinIn/SUI pool; any SUI left over from the exact-in swap is buffered.
+    let coin_in = swap_b_to_a<CoinIn, SUI>(global_config, mid_pool, &mut sui, clock);
     let merged_sui = buffer_join_take<SUI>(&mut self.id, sui);
     buffer_put<SUI>(&mut self.id, merged_sui);
 
@@ -629,84 +560,40 @@ public fun set_min_reward_redeem<Pool, CoinIn, SamCoin>(
     value: u64,
     _: &AdminWitness<SAM>,
 ) {
-    if (df::exists(&self.id, MinRewardRedeemKey {})) {
-        df::remove<MinRewardRedeemKey, u64>(&mut self.id, MinRewardRedeemKey {});
-    };
-    df::add(&mut self.id, MinRewardRedeemKey {}, value);
+    self.min_reward_redeem = value;
 }
 
-/// The configured minimum reward buffer, or `DEFAULT_MIN_REWARD_REDEEM` if never set.
-public fun min_reward_redeem(id: &UID): u64 {
-    if (df::exists(id, MinRewardRedeemKey {})) {
-        *df::borrow<MinRewardRedeemKey, u64>(id, MinRewardRedeemKey {})
-    } else {
-        DEFAULT_MIN_REWARD_REDEEM
-    }
-}
-
-public fun approve_protocol_request_zero<Pool, CoinIn, SamCoin>(
-    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
+/// Admin: seed the reward buffer for `RewardCoin`. The next `harvest_reward*` for this coin swaps the
+/// whole accumulated buffer once it crosses the floor, so this lets the reward swap path be exercised on
+/// demand without waiting for protocol emissions to accrue.
+public fun inject_reward<Pool, CoinIn, SamCoin, RewardCoin>(
+    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
+    reward: Coin<RewardCoin>,
+    _: &AdminWitness<SAM>,
 ) {
-    let available = self.get_available_liquidity(lending_market, state.decimals());
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        balance::zero<CoinIn>(),
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
+    let buffered = buffer_join_take<RewardCoin>(&mut self.id, reward.into_balance());
+    buffer_put<RewardCoin>(&mut self.id, buffered);
 }
 
-/// Approve for the staked SUI reserve: learns the realized APR on-chain, harvests the accrued
-/// growth through the unstake flow, and reports it as earnings. No admin oracle, no reward swap.
-public fun approve_protocol_request_sui<Pool, SamCoin>(
+/// The configured minimum reward buffer required before redeeming + swapping.
+public fun min_reward_redeem<Pool, CoinIn, SamCoin>(self: &SuilendAdapter<Pool, CoinIn, SamCoin>): u64 {
+    self.min_reward_redeem
+}
+
+/// Open an approval for the staked SUI reserve: learns the realized APR on-chain and harvests the accrued
+/// growth through the unstake flow. Fold in any reserve rewards with `harvest_reward*`, then `end_approve`
+/// (the staked reserve has no admin oracle and its base yield needs no swap).
+public fun begin_approve_sui<Pool, SamCoin>(
     self: &mut SuilendAdapter<Pool, SUI, SamCoin>,
-    state: &mut SAMState<SUI, SamCoin>,
+    state: &SAMState<SUI, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<SUI>,
     clock: &Clock,
     rate_limiter_exemption: Option<RateLimiterExemption<Pool, SUI>>,
     system_state: &mut SuiSystemState,
-    av: &AllowedVersions,
     ctx: &mut TxContext,
-) {
-    let redeemed = redeem_growth_sui(
-        self,
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        system_state,
-        ctx,
-    );
-
-    let decimals = state.decimals();
-    let available = self.get_available_liquidity(lending_market, decimals);
-    let depth = fixed18::u64_to_fixed18(
-        lending_market.reserve<Pool, SUI>().available_amount(),
-        decimals,
-    );
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        redeemed,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    state.record_point(apr, depth, SuilendWitness<SamCoin>(), av);
+): RewardHarvest<Pool, SUI> {
+    let earnings = redeem_growth_sui(self, lending_market, clock, rate_limiter_exemption, system_state, ctx);
+    self.snapshot(state, lending_market, earnings)
 }
 
 /// Learns the realized APR on-chain (current cToken value vs tracked principal over elapsed time)
@@ -748,135 +635,8 @@ fun redeem_growth_sui<Pool, SamCoin>(
     )
 }
 
-public fun approve_protocol_request_two_rewards<Pool, CoinIn, SamCoin, RewardCoin1, RewardCoin2>(
-    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    global_config: &GlobalConfig,
-    pool_1: &mut CetusPool<CoinIn, RewardCoin1>,
-    pool_2: &mut CetusPool<CoinIn, RewardCoin2>,
-    clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-): (Coin<RewardCoin1>, Coin<RewardCoin2>) {
-    let (mut receive_a, receive_b) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin1>(
-        lending_market,
-        global_config,
-        pool_1,
-        clock,
-        ctx,
-    );
-
-    let (receive_c, receive_d) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin2>(
-        lending_market,
-        global_config,
-        pool_2,
-        clock,
-        ctx,
-    );
-
-    let redeemed = self.redeem_growth(
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        ctx,
-    );
-
-    receive_a.join(redeemed);
-    receive_a.join(receive_c);
-
-    let available = self.get_available_liquidity(lending_market, state.decimals());
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        receive_a,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    (receive_b.into_coin(ctx), receive_d.into_coin(ctx))
-}
-
-public fun approve_protocol_request_three_rewards<
-    Pool,
-    CoinIn,
-    SamCoin,
-    RewardCoin1,
-    RewardCoin2,
-    RewardCoin3,
->(
-    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    protocol_request: &mut ProtocolRequest<CoinIn>,
-    global_config: &GlobalConfig,
-    pool_1: &mut CetusPool<CoinIn, RewardCoin1>,
-    pool_2: &mut CetusPool<CoinIn, RewardCoin2>,
-    pool_3: &mut CetusPool<CoinIn, RewardCoin3>,
-    clock: &Clock,
-    rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-): (Coin<RewardCoin1>, Coin<RewardCoin2>, Coin<RewardCoin3>) {
-    let (mut receive_a, receive_b) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin1>(
-        lending_market,
-        global_config,
-        pool_1,
-        clock,
-        ctx,
-    );
-
-    let (receive_c, receive_d) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin2>(
-        lending_market,
-        global_config,
-        pool_2,
-        clock,
-        ctx,
-    );
-
-    let (receive_e, receive_f) = self.swap_rewards<Pool, CoinIn, SamCoin, RewardCoin3>(
-        lending_market,
-        global_config,
-        pool_3,
-        clock,
-        ctx,
-    );
-
-    let redeemed = self.redeem_growth(
-        lending_market,
-        clock,
-        rate_limiter_exemption,
-        ctx,
-    );
-
-    receive_a.join(redeemed);
-    receive_a.join(receive_c);
-    receive_a.join(receive_e);
-
-    let available = self.get_available_liquidity(lending_market, state.decimals());
-    let apr = self.get_apr();
-
-    state.approve_protocol_request(
-        protocol_request,
-        available,
-        apr,
-        receive_a,
-        SuilendWitness<SamCoin>(),
-        av,
-        ctx,
-    );
-
-    (receive_b.into_coin(ctx), receive_d.into_coin(ctx), receive_f.into_coin(ctx))
-}
-
-public fun witness_type<SamCoin>(): TypeName {
-    type_name::with_defining_ids<SuilendWitness<SamCoin>>()
+public fun witness_type<Pool, SamCoin>(): TypeName {
+    type_name::with_defining_ids<SuilendWitness<Pool, SamCoin>>()
 }
 
 // === Staked SUI reserve withdraw ===
@@ -913,7 +673,7 @@ public fun withdraw_wdr_sui<Pool, SamCoin>(
     state.fill_withdraw_request(
         withdraw_request,
         redeemed,
-        SuilendWitness<SamCoin>(),
+        SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     )
@@ -1032,53 +792,21 @@ fun get_apr<Pool, CoinIn, SamCoin>(self: &SuilendAdapter<Pool, CoinIn, SamCoin>)
     fixed18::from_raw_u256(self.apr)
 }
 
-fun swap_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
-    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
-    lending_market: &mut LendingMarket<Pool>,
-    global_config: &GlobalConfig,
-    pool: &mut CetusPool<CoinIn, RewardCoin>,
-    clock: &Clock,
-    ctx: &mut TxContext,
-): (Balance<CoinIn>, Balance<RewardCoin>) {
-    let reward_pool = *self.reward_pool_table.borrow(type_name::with_defining_ids<RewardCoin>());
-
-    assert!(reward_pool == object::id(pool));
-
-    let mut reward = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
-        lending_market,
-        clock,
-        ctx,
-    );
-
-    let (receive_a, mut receive_b, flash_receipt) = pool::flash_swap(
-        global_config,
-        pool,
-        false,
-        true,
-        reward.value(),
-        tick_math::min_sqrt_price(),
-        clock,
-    );
-
-    pool::repay_flash_swap(
-        global_config,
-        pool,
-        balance::zero<CoinIn>(),
-        reward.split(pool::swap_pay_amount(&flash_receipt)),
-        flash_receipt,
-    );
-
-    receive_b.join(reward);
-
-    (receive_a, receive_b)
-}
-
 fun claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
     self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance<RewardCoin> {
+    // Claiming on an obligation with no deposit in this reserve aborts, so skip when the position is
+    // empty (e.g. the very first approve, before any deposit has been allocated to this market).
+    let deposited = lending_market
+        .obligation(self.obligation_owner_cap.obligation_id())
+        .deposited_ctoken_amount<Pool, CoinIn>();
+    if (deposited == 0) {
+        return balance::zero<RewardCoin>()
+    };
+
     lending_market
         .claim_rewards<Pool, RewardCoin>(
             &self.obligation_owner_cap,
@@ -1117,7 +845,7 @@ fun redeem_growth<Pool, CoinIn, SamCoin>(
 
     // c_tokens worth `growth` of underlying, scoped to this obligation's own deposit:
     // growth * c_token_amount / current_value == growth / ctoken_ratio
-    let ctokens_to_redeem = u64::mul_div(growth, c_token_amount, current_value);
+    let ctokens_to_redeem = u64::mul_div_down(growth, c_token_amount, current_value);
 
     if (ctokens_to_redeem == 0) {
         return balance::zero<CoinIn>()
@@ -1143,14 +871,10 @@ fun withdraw_sui_amount<Pool, CoinIn, SamCoin>(
 ): Balance<CoinIn> {
     let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
 
-    // Convert SUI amount to c_token amount
-    let c_token_amount = u64::mul_div(
-        sui_amount,
-        lending_market.reserve<Pool, CoinIn>().ctoken_supply(),
-        ctoken_ratio
-            .mul(decimal::from(lending_market.reserve<Pool, CoinIn>().ctoken_supply()))
-            .saturating_floor(),
-    );
+    // floor(amount / ctoken_ratio) so the redeemed cTokens never exceed the requested underlying (and so
+    // never exceed the obligation's deposit). Rounding up here would over-redeem and underflow the
+    // obligation's ctoken balance whenever a withdraw fully drains this market.
+    let c_token_amount = decimal::from(sui_amount).div(ctoken_ratio).floor();
 
     withdraw_inner(
         self,

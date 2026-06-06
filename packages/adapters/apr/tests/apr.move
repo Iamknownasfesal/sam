@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
 #[test_only]
-module sam_adapters::apr_tests;
+module sam_apr::apr_tests;
 
-use sam_adapters::apr;
+use sam_apr::apr;
 use sui::test_utils::assert_eq;
 
 const MS_PER_YEAR: u64 = 31_536_000_000;

@@ -1,0 +1,16 @@
+[package]
+name = "SamSuilendAdapter"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+
+[dependencies]
+CetusClmm = { local = "../../../vendor/cetus" }
+suilend = { local = "../../../vendor/suilend" }
+liquid_staking = { local = "../../../vendor/liquid_staking" }
+Sam = { local = "../../sam" }
+SamApr = { local = "../apr" }
+InterestMath = { local = "../../libs/math" }
+
+[addresses]
+sam_suilend = "0x0"

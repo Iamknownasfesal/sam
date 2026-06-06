@@ -1,18 +1,14 @@
 [package]
-name = "SamAdapters"
+name = "SamScallopAdapter"
 edition = "2024"
 license = "LicenseRef-SAM-1.0"
 authors = ["Fesal (@iamknownasfesal)"]
-published-at = "0xa29a3f7a386f50baff8cf5ea98434b062a989c002f1d41186059411f8d335643"
 
 [dependencies]
 ScallopProtocol = { git = "https://github.com/scallop-io/sui-lending-protocol.git", subdir = "contracts/protocol", rev = "main" }
-CetusClmm = { local = "../../../vendor/cetus" }
-suilend = { local = "../../../vendor/suilend" }
-liquid_staking = { local = "../../../vendor/liquid_staking" }
 Sam = { local = "../../sam" }
 SamApr = { local = "../apr" }
 InterestMath = { local = "../../libs/math" }
 
 [addresses]
-sam_adapters = "0xb91d02ee8f4edf9b6fdc8413821e4c463b8f134f444fcde1b5d781dfac447b67"
+sam_scallop = "0x0"
