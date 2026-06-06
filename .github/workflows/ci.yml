@@ -32,7 +32,8 @@ jobs:
       - name: Install Sui CLI
         run: |
           set -euo pipefail
-          TAG=mainnet-v1.52.3
+          # Needs a recent stdlib (std::unit_test::destroy) and coin_registry used by the sam tests.
+          TAG=mainnet-v1.72.5
           URL="https://github.com/MystenLabs/sui/releases/download/${TAG}/sui-${TAG}-ubuntu-x86_64.tgz"
           curl -fsSL "$URL" -o sui.tgz
           tar -xzf sui.tgz
