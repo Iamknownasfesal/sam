@@ -8,11 +8,13 @@ import { PythPriceProvider } from './prices.js';
 import { Indexer, symbolOf } from './indexer.js';
 import { Keeper, loadKeeperSigner } from './keeper.js';
 import { ProtocolRates } from './rates.js';
+import { SuilendApr } from './suilendApr.js';
 
 const sam = new SamClient({ network: config.network });
 const db = new IndexerDb(config.dbPath);
 const prices = new PythPriceProvider();
 const protocolRates = new ProtocolRates();
+const suilendApr = new SuilendApr(sam, prices);
 const indexer = new Indexer(sam, db, prices, protocolRates);
 
 if (config.runIndexer) indexer.start(config.pollIntervalMs);
@@ -42,6 +44,10 @@ async function vaultSummary(id: string) {
   // weighted by its share of the vault total (idle earns 0). This is the "what you'll earn" headline;
   // trailing windows are realized.
   const rates = await protocolRates.forVault(symbolOf(info.coinType, info.symbol));
+  // Suilend isn't on DefiLlama and each isolated market carries its own reward, so compute the full
+  // deposit APY (base + reward emissions) per market on-chain and key it `suilend:<id>` so rateFor
+  // resolves it instead of falling back to the on-chain base rate.
+  Object.assign(rates, await suilendApr.forVault(vaultCfg).catch(() => ({})));
   const total = Number(info.totalCoinIn) || 1;
   // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend), use the adapter's
   // own on-chain learned APR (also per-asset) so the two vaults never share a number.
