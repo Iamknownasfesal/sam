@@ -1,5 +1,7 @@
 'use client';
 
+import { useMemo, useState } from 'react';
+import clsx from 'clsx';
 import { SectionCard } from '@/components/Charts';
 import { ArrowDown, ArrowsLeftRight, Clover } from '@/components/icons';
 import { useActivity } from '@/lib/hooks';
@@ -22,23 +24,78 @@ const KIND: Record<string, KindMeta> = {
   rebalance: { label: 'Rebalance', sign: '', cls: 'text-[var(--color-muted)]', Icon: ArrowsLeftRight, iconCls: 'text-[var(--color-muted)]' },
 };
 
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'deposit', label: 'Deposits' },
+  { key: 'withdraw', label: 'Withdrawals' },
+  { key: 'earnings', label: 'Harvests' },
+  { key: 'rebalance', label: 'Rebalances' },
+] as const;
+
+type FilterKey = (typeof FILTERS)[number]['key'];
+
 /** Recent on-chain vault activity (deposits, withdrawals, reward harvests, rebalances). */
 export function Activity({ vault }: { vault: Vault }) {
-  const { data, isLoading } = useActivity(vault.id, 25);
+  const { data, isLoading } = useActivity(vault.id, 50);
+  const [filter, setFilter] = useState<FilterKey>('all');
   const underlying = vault.symbol.replace(/^sam/i, '') || vault.symbol;
 
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const e of data ?? []) c[e.kind] = (c[e.kind] ?? 0) + 1;
+    return c;
+  }, [data]);
+
+  const rows = useMemo(
+    () => (filter === 'all' ? (data ?? []) : (data ?? []).filter((e) => e.kind === filter)),
+    [data, filter],
+  );
+
   return (
-    <SectionCard title="ACTIVITY">
+    <SectionCard
+      title="ACTIVITY"
+      action={
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          {FILTERS.map((f) => {
+            const n = f.key === 'all' ? (data?.length ?? 0) : (counts[f.key] ?? 0);
+            const active = filter === f.key;
+            return (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={clsx(
+                  'rounded-full px-2.5 py-1 text-[10px] tracking-wide transition-colors',
+                  active
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-fg)]'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]',
+                )}
+              >
+                {f.label}
+                {n > 0 && <span className={clsx('ml-1', !active && 'text-[var(--color-faint)]')}>{n}</span>}
+              </button>
+            );
+          })}
+        </div>
+      }
+    >
       {isLoading && !data ? (
         <div className="px-5 py-8 text-center text-xs text-[var(--color-muted)]">Loading activity…</div>
-      ) : !data || data.length === 0 ? (
-        <div className="px-5 py-8 text-center text-xs text-[var(--color-muted)]">No activity yet.</div>
+      ) : rows.length === 0 ? (
+        <div className="px-5 py-8 text-center text-xs text-[var(--color-muted)]">
+          {data && data.length > 0 ? `No ${filter === 'all' ? '' : filter} activity yet.` : 'No activity yet.'}
+        </div>
       ) : (
-        <ul className="divide-y divide-[var(--color-border)]">
-          {data.map((e) => (
-            <Row key={e.id} e={e} underlying={underlying} decimals={vault.decimals} />
-          ))}
-        </ul>
+        <>
+          {/* Cap the feed height and scroll internally so a busy vault never grows the page forever. */}
+          <ul className="max-h-[26rem] divide-y divide-[var(--color-border)] overflow-y-auto activity-scroll">
+            {rows.map((e) => (
+              <Row key={e.id} e={e} underlying={underlying} decimals={vault.decimals} />
+            ))}
+          </ul>
+          <div className="border-t border-[var(--color-border)] px-5 py-2.5 text-center text-[10px] tracking-wide text-[var(--color-faint)]">
+            SHOWING {rows.length} {rows.length === 1 ? 'EVENT' : 'EVENTS'}
+          </div>
+        </>
       )}
     </SectionCard>
   );
