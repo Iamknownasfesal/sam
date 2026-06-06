@@ -1,13 +1,34 @@
 /**
  * Static, on-chain configuration for the SAM protocol (mainnet).
  *
- * Each vault is a `SAMState<CoinIn, SamCoin>` deployed over Scallop + Suilend + NAVI. Scallop/Suilend
- * live in the `adapters` package; NAVI lives in its own `naviAdapter` package (NAVI and Suilend pin
- * incompatible Switchboard oracle versions and so cannot share a Move package), and the deposit /
+ * Each vault is a `SAMState<CoinIn, SamCoin>` deployed over Scallop + Suilend + NAVI. Each protocol lives
+ * in its own adapter package (`scallop`, `suilend`, `naviAdapter`) because NAVI and Suilend pin
+ * incompatible Switchboard oracle versions and so cannot share a Move package's linkage; the deposit /
  * withdraw / rebalance flow is composed across packages at the PTB level (see client.ts).
  */
 
 export type Network = 'mainnet' | 'testnet';
+
+/** One reward token a NAVI reserve emits, swapped to `CoinIn` via the 2-hop Cetus route
+ * `RewardCoin -> Mid -> CoinIn` during approve (e.g. native USDC pays vSUI, routed vSUI -> SUI -> USDC). */
+export interface NaviRewardConfig {
+  /** Cetus GlobalConfig (shared). */
+  cetusConfig: string;
+  /** NAVI `RewardFund<RewardCoin>` the emission is paid out of. */
+  rewardFund: string;
+  /** Cetus `Pool<RewardCoin, Mid>` (first hop). */
+  rewardPool: string;
+  /** Cetus `Pool<CoinIn, Mid>` (second hop). */
+  midPool: string;
+  /** RewardCoin type (e.g. vSUI). */
+  rewardType: string;
+  /** Mid type (e.g. SUI). */
+  midType: string;
+  /** `set_reward_config` selectors: NAVI claim asset coin-type strings, ascii, NO `0x` prefix. */
+  assetCoinTypes: string[];
+  /** `set_reward_config` selectors: NAVI reward rule ids (parallel to `assetCoinTypes`). */
+  ruleIds: string[];
+}
 
 export interface NaviRefs {
   storage: string;
@@ -32,6 +53,44 @@ export interface NaviRefs {
     /** NAVI internal feed id (the `feeder` address arg). */
     feedId: string;
   };
+  /** Reward emission to harvest during approve (e.g. native USDC pays vSUI). Omitted if the reserve
+   * pays no reward beyond base interest. */
+  rewards?: NaviRewardConfig;
+}
+
+/** The reward a Suilend market emits (each `SAMState` can hold the main pool plus isolated markets, and
+ * each market pays its own reward). */
+export type SuilendReward =
+  | { kind: 'none' }
+  /** An LST reward (e.g. sSUI): redeemed back to SUI via its liquid-staking object, then SUI -> CoinIn. */
+  | { kind: 'lst'; cetusConfig: string; lstInfo: string; midPool: string; rewardType: string }
+  /** A plain token reward (e.g. BLUE, DEEP): swapped to CoinIn via the 2-hop Cetus route
+   * `RewardCoin -> Mid -> CoinIn`. `rewardIndex` is the market's reward-emission slot (deploy-time). */
+  | {
+      kind: 'cetus';
+      cetusConfig: string;
+      rewardPool: string;
+      midPool: string;
+      rewardType: string;
+      midType: string;
+      rewardIndex: number;
+    };
+
+/** One Suilend market a vault is deployed across. Each market is a distinct `LendingMarket<Pool>` with a
+ * unique `Pool` type, so it registers as its own protocol (witnessed by `SuilendWitness<Pool, SamCoin>`). */
+export interface SuilendMarketConfig {
+  /** Short label, e.g. 'main' | 'ember' | 'matrixdock'. */
+  id: string;
+  /** The `SuilendAdapter<Pool, CoinIn, SamCoin>` shared object for this market. */
+  adapter: string;
+  lendingMarket: string;
+  /** The market's unique `Pool` type. */
+  poolType: string;
+  /** Reserve array index within the lending market (deploy-time `new()` param). */
+  reserveArrayIndex: number;
+  /** true => the staked-SUI market (uses the unstake flow on withdraw). */
+  staked: boolean;
+  reward: SuilendReward;
 }
 
 export interface VaultConfig {
@@ -40,26 +99,14 @@ export interface VaultConfig {
   coinType: string;
   samCoinType: string;
   decimals: number;
-  /** Whether the Scallop/Suilend reserves are the staked-SUI flow (true) or non-staked (USDC). */
+  /** Whether the Scallop/NAVI reserves are the staked-SUI flow (true) or non-staked (USDC). */
   staked: boolean;
   state: string;
   coinMetadata: string;
-  adapters: { scallop: string; suilend: string; navi: string };
+  adapters: { scallop: string; navi: string };
   scallop: { poolType: string; market: string; version: string };
-  suilend: {
-    lendingMarket: string;
-    poolType: string;
-    /** Reward emissions to harvest. The USDC reserve pays SpringSUI/sSUI rewards, which are accumulated
-     * until they cross a floor, then redeemed sSUI -> SUI via SpringSUI and swapped SUI -> USDC on Cetus. */
-    rewards?: {
-      cetusConfig: string;
-      /** SpringSUI LiquidStakingInfo<RewardCoin> object (redeems the LST reward back to SUI). */
-      lstInfo: string;
-      /** Cetus Pool<CoinIn, SUI> (e.g. USDC/SUI) for the SUI -> underlying leg. */
-      midPool: string;
-      rewardType: string;
-    };
-  };
+  /** The Suilend markets this vault is deployed across (main pool plus any isolated markets). */
+  suilendMarkets: SuilendMarketConfig[];
   navi: NaviRefs;
 }
 
@@ -70,7 +117,8 @@ export interface SamConfig {
     sam: string;
     samType: string;
     apr: string;
-    adapters: string;
+    scallop: string;
+    suilend: string;
     naviAdapter: string;
     samSui: string;
     samUsdc: string;
@@ -89,6 +137,27 @@ const SUILEND_MAIN_POOL =
 const SCALLOP_MARKET = '0xa757975255146dc9686aa823b7838b507f315d704f428cbadad2f4ea061939d9';
 const SCALLOP_VERSION = '0x07871c4b3c847a0f674510d4978d5cf6f960452795e8ff6f189fd2088a3f6ac7';
 const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+const SUI_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
+const VSUI_TYPE = '0x549e8b69270defbfafd4f94e17ec44cdbdd99820b33bda2278dea3b9a32d3f55::cert::CERT';
+const CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f';
+/** Cetus Pool<USDC, SUI> (USDC = coin A); shared by the Suilend sSUI and NAVI vSUI reward routes. */
+const USDC_SUI_POOL = '0xb8d7d9e66a60c239e7a60110efcf8de6c705580ed924d0dde141f4a0e2c90105';
+/** Cetus Pool<vSUI, SUI> (vSUI = coin A); deepest vSUI/SUI pool, first hop of the NAVI vSUI route. */
+const VSUI_SUI_POOL = '0x6c545e78638c8c1db7a48b282bb8ca79da107993fcb185f75cedc1f5adb2f535';
+
+// Suilend isolated markets (USDC vault) and their Cetus reward pools (A/B order matches the adapter's
+// `CetusPool<Reward, Mid>`).
+const EMBER_POOL = '0x423f05ea163ae1bc5c03d75ef70d3e5d887455084118e46c4f76878530a03619::ember_market::EMBER_MARKET';
+const EMBER_MARKET = '0x74d92cb095b618f344486f77bcce87fbffc0fe0b46584bb1828bb291a222dda8';
+const MATRIXDOCK_POOL = '0xd382f7d6e7596585b3063d5f4607de30a7a81adeb521d6b862b4c57defca746e::Matrixdock_gold::MATRIXDOCK_GOLD';
+const MATRIXDOCK_MARKET = '0x8a8d8e138a28de1c637d0b0955e621b017da7010de388db5a18493eca99c5e82';
+const BLUE_TYPE = '0xe1b45a0e641b9955a20aa0ad1c1f4ad86aad8afb07296d4085e349a50e90bdca::blue::BLUE';
+const DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
+const BLUE_SUI_POOL = '0x040dc6a93bd4f26ea9507c70f19eb1a060fd5cb9c3718db372f4ae711ffbbb29';
+const DEEP_SUI_POOL = '0xe01243f37f712ef87e556afb9b1d03d0fae13f96d324ec912daffc339dfdcbd2';
+/** SpringSUI sSUI reward on the Suilend main USDC reserve. */
+const SSUI_TYPE = '0x83556891f4a0f233ce7b05cfe7f957d4020492a34f5405b2cb9377d060bef4bf::spring_sui::SPRING_SUI';
+const SSUI_LST_INFO = '0x15eda7330c8f99c30e430b4d82fd7ab2af3ead4ae17046fcb224aa9bad394f6b';
 
 const NAVI_ORACLE = {
   package: '0x203728f46eb10d19f8f8081db849c86aa8f2a19341b7fd84d7a0e74f053f6242',
@@ -106,18 +175,21 @@ const NAVI_SHARED = {
 export const MAINNET: SamConfig = {
   network: 'mainnet',
   rpcUrl: 'https://fullnode.mainnet.sui.io:443',
+  // Fresh full protocol deploy (2026-06): sam core with incentives + the two adapter fixes (withdraw
+  // ctoken-rounding clamp, empty-obligation reward-claim guard). All ids below are from this deploy.
   packages: {
-    sam: '0x5d3c06b2eecc3f8646d97e61cf2cee826070ec164ec73604d5ab38e51cde7ee4',
-    samType: '0xd2550407673e08d06c4b1f16f31bb7313e5de02c5212f6e0627250e3bc72f282',
+    sam: '0x33ea4e67f076ebc0315e9a881a19e422ab3b264409c78392294cc752cc33411f',
+    samType: '0x33ea4e67f076ebc0315e9a881a19e422ab3b264409c78392294cc752cc33411f',
     apr: '0xb23208de702112f80bc9a36b441c9d5df3be072e7e7157be09d8818cefb57533',
-    adapters: '0xa29a3f7a386f50baff8cf5ea98434b062a989c002f1d41186059411f8d335643',
-    naviAdapter: '0x10a978aba7fa093bec1b435e2f34a447752ac77cf7ff4c87bc0d6553ba7adb27',
-    samSui: '0x9529ce7cc17fe0c8b8f953126bcb0ddb82ac43788314457e92f1bb20024fc41c',
-    samUsdc: '0x40e69ded27cd9172331ddee4b71acbd02624da1a4656de851ef66c4cb0655f2f',
+    scallop: '0xdb73943bb7b338a77f45f439b51a6df1a74c8f5bb8a7c6fe040a6e67c6990426',
+    suilend: '0xe40767ec6660554e543531fd66839f28c6b48d1af71daae4667ee6cce6ff535a',
+    naviAdapter: '0xd9f8f385d5b8d52ca81248844798756d6ea50a8df2f6b8a4859f5ab7d19635fd',
+    samSui: '0x37ca5fb9d24ba06921533468356d2b31d453c77cc8c72e83cb506d8d8a02f565',
+    samUsdc: '0xb535492d6003dbb879fce215510e10ad01490432c25bb363d94ad24896667042',
   },
-  allowedVersions: '0x48ad08b595355d0e088f840c68e6ec3749bbbb732380e4221d12edb3b19de19c',
-  acl: '0xa3c2ec7bc61f9697763f380935af32bfa05a5ad98fe605387bcd964250b75b67',
-  admin: '0x1a099119801a163f6cdcba6512e7dc9c3a550c46eb8c0b96c084dd69f5b9a76d',
+  allowedVersions: '0x4ea97108edc363073708a70c3404737b187dc4cb939f30f9f1a6ef0261aeee07',
+  acl: '0x0895cdeaa479e1e35f5615fd7842db284f4f1e6d39ae510c34ec553e4a93a851',
+  admin: '0x82e1df3e3269f6125b900da672483fc4bee6b2bd4391653de8046c4d39cf0cec',
   suiSystemState: '0x0000000000000000000000000000000000000000000000000000000000000005',
   clock: '0x0000000000000000000000000000000000000000000000000000000000000006',
   vaults: [
@@ -125,18 +197,27 @@ export const MAINNET: SamConfig = {
       id: 'samSUI',
       symbol: 'samSUI',
       coinType: '0x2::sui::SUI',
-      samCoinType: '0x9529ce7cc17fe0c8b8f953126bcb0ddb82ac43788314457e92f1bb20024fc41c::samsui::SAMSUI',
+      samCoinType: '0x37ca5fb9d24ba06921533468356d2b31d453c77cc8c72e83cb506d8d8a02f565::samsuiv2::SAMSUIV2',
       decimals: 9,
       staked: true,
-      state: '0xa9274e31a8d5e1bb3b0d951c0dc34771bf619cf4b214ff39d95bad14fc6c37b0',
-      coinMetadata: '0x5ece76f0c36785c43e7a6b061d79cb0158dc454bafe43f010a3316d92b15189c',
+      state: '0x51ea2e52100563b2eb43f66d87f36313f8534f276837f2dc78fedc048b82ae08',
+      coinMetadata: '0xcea491d6d2698c79fe2fa494b7db5ce9e7749a407415b63aa8ab56b9eb9b78ee',
       adapters: {
-        scallop: '0x8932d3105b404fdb3917fff4bb751e7dd316d3759e4a03c75846cb2b444ea465',
-        suilend: '0xf159cd50275851e92cd8de7494e19e05bd5b3fbe1afbd497c8f327435b4f30cb',
-        navi: '0x04c10a9ffbaeca41fcc5f4056052e8586459476b3d913dc9b9d607b9f3d3b8e8',
+        scallop: '0x723194e1afbed26fc148a22d7b7ee756316f08814f1d56e88a3a70fce9e9cad8',
+        navi: '0xd4476432d02ab777af5f47e7512a69978da53c94feecbdf8593e6d30abb3b21c',
       },
       scallop: { poolType: '0x2::sui::SUI', market: SCALLOP_MARKET, version: SCALLOP_VERSION },
-      suilend: { lendingMarket: SUILEND_MARKET, poolType: SUILEND_MAIN_POOL },
+      suilendMarkets: [
+        {
+          id: 'main',
+          adapter: '0x6488935ee5a9e09999d3c13d24c68fb9c08026d191c0238a07750ae2fa03b80e',
+          lendingMarket: SUILEND_MARKET,
+          poolType: SUILEND_MAIN_POOL,
+          reserveArrayIndex: 0,
+          staked: true,
+          reward: { kind: 'none' },
+        },
+      ],
       navi: {
         ...NAVI_SHARED,
         pool: '0x96df0fce3c471489f4debaaa762cf960b3d97820bd1f3f025ff8190730e958c5',
@@ -153,27 +234,49 @@ export const MAINNET: SamConfig = {
       id: 'samUSDC',
       symbol: 'samUSDC',
       coinType: USDC_TYPE,
-      samCoinType: '0x40e69ded27cd9172331ddee4b71acbd02624da1a4656de851ef66c4cb0655f2f::samusdc::SAMUSDC',
+      samCoinType: '0xb535492d6003dbb879fce215510e10ad01490432c25bb363d94ad24896667042::samusdcv2::SAMUSDCV2',
       decimals: 6,
       staked: false,
-      state: '0x91fe043eb05a6ddf85a3af17bc8cbdf986f721df21b0ae4230a7b70e2dc9fe92',
-      coinMetadata: '0xad59c21560e8830efbcd7d4ba12cb740de4b47c7ba6193903d9d4ba7b4f69f45',
+      state: '0xa978948f30ffbcac403343c8fe80312d1fc3c0daac32196725e99b8bf9bcf07c',
+      // coin_registry Currency (shared) for the SamCoin.
+      coinMetadata: '0x6f2fb443e1664cce33416555204f43fd378971bcd7d4df1480458864b5eda175',
       adapters: {
-        scallop: '0xc8be52630c61a0e12589d293363f4f87d383b07858253c36d8333a37d56ece65',
-        suilend: '0x3e8be4e0af10bf03ef97d6de1f2ebc77f8f6659a627dd0960621cc1d350bd1f2',
-        navi: '0xf32ab13613758fa6deda412b59621017b536d55eb1722dd8fea5ca3007221a37',
+        scallop: '0xc9b1fd6576144c8ca4e0e29b6f15350fc832e9a60812f174f4cce28122257a73',
+        navi: '0x1104b1b6e5b17a14b2cf3b6ece195d871e000ad01cdcc578394102a9af4403c1',
       },
       scallop: { poolType: USDC_TYPE, market: SCALLOP_MARKET, version: SCALLOP_VERSION },
-      suilend: {
-        lendingMarket: SUILEND_MARKET,
-        poolType: SUILEND_MAIN_POOL,
-        rewards: {
-          cetusConfig: '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f',
-          lstInfo: '0x15eda7330c8f99c30e430b4d82fd7ab2af3ead4ae17046fcb224aa9bad394f6b',
-          midPool: '0xb8d7d9e66a60c239e7a60110efcf8de6c705580ed924d0dde141f4a0e2c90105',
-          rewardType: '0x83556891f4a0f233ce7b05cfe7f957d4020492a34f5405b2cb9377d060bef4bf::spring_sui::SPRING_SUI',
+      suilendMarkets: [
+        {
+          id: 'main',
+          adapter: '0xaa3f7d760c5a7d64e3213e831c51eba0c1805a130d850eefb56a38351435f93b',
+          lendingMarket: SUILEND_MARKET,
+          poolType: SUILEND_MAIN_POOL,
+          reserveArrayIndex: 7,
+          staked: false,
+          // Main USDC reserve pays sSUI: redeem sSUI -> SUI (SpringSUI), swap SUI -> USDC on Cetus.
+          reward: { kind: 'lst', cetusConfig: CETUS_GLOBAL_CONFIG, lstInfo: SSUI_LST_INFO, midPool: USDC_SUI_POOL, rewardType: SSUI_TYPE },
         },
-      },
+        {
+          id: 'ember',
+          adapter: '0x9e0c61e156bbaacac9be63befce9f9e9a03879334fb243ddb8f1c62728356f3f',
+          lendingMarket: EMBER_MARKET,
+          poolType: EMBER_POOL,
+          reserveArrayIndex: 1,
+          staked: false,
+          // Ember reserve pays BLUE: swap BLUE -> SUI -> USDC on Cetus.
+          reward: { kind: 'cetus', cetusConfig: CETUS_GLOBAL_CONFIG, rewardPool: BLUE_SUI_POOL, midPool: USDC_SUI_POOL, rewardType: BLUE_TYPE, midType: SUI_TYPE, rewardIndex: 4 },
+        },
+        {
+          id: 'matrixdock',
+          adapter: '0xcbb1c0ec049086a649510c14b931d99759b335463f43747a5a5c0cb90d9918f5',
+          lendingMarket: MATRIXDOCK_MARKET,
+          poolType: MATRIXDOCK_POOL,
+          reserveArrayIndex: 1,
+          staked: false,
+          // Matrixdock reserve pays DEEP: swap DEEP -> SUI -> USDC on Cetus.
+          reward: { kind: 'cetus', cetusConfig: CETUS_GLOBAL_CONFIG, rewardPool: DEEP_SUI_POOL, midPool: USDC_SUI_POOL, rewardType: DEEP_TYPE, midType: SUI_TYPE, rewardIndex: 14 },
+        },
+      ],
       navi: {
         ...NAVI_SHARED,
         pool: '0xa3582097b4c57630046c0c49a88bfc6b202a3ec0a9db5597c31765f7563755a8',
@@ -183,6 +286,17 @@ export const MAINNET: SamConfig = {
           ...NAVI_ORACLE,
           pythPriceInfo: '0x5dec622733a204ca27f5a90d8c2fad453cc6665186fd5dff13a83d0b6c9027ab',
           feedId: '0xe120611435395f144b4bcc4466a00b6b26d7a27318f96e148648852a9dd6b31c',
+        },
+        // Native USDC reserve pays a vSUI (Volo) supply reward, routed vSUI -> SUI -> USDC on Cetus.
+        rewards: {
+          cetusConfig: CETUS_GLOBAL_CONFIG,
+          rewardFund: '0x7093cf7549d5e5b35bfde2177223d1050f71655c7f676a5e610ee70eb4d93b5c',
+          rewardPool: VSUI_SUI_POOL,
+          midPool: USDC_SUI_POOL,
+          rewardType: VSUI_TYPE,
+          midType: SUI_TYPE,
+          assetCoinTypes: ['dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC'],
+          ruleIds: ['0xae82946d6cae4d5e7a779325394959fd7c2505405de71b2c01a2aac6ec3ab9da'],
         },
       },
     },
@@ -198,4 +312,35 @@ export function getVault(config: SamConfig, id: string): VaultConfig {
   const vault = config.vaults.find((v) => v.id === id || v.samCoinType === id);
   if (!vault) throw new Error(`Unknown vault: ${id}`);
   return vault;
+}
+
+/** Human ticker for a reward coin type (the adapters harvest these and swap them to the underlying). */
+export function rewardSymbol(coinType: string): string {
+  const last = coinType.split('::').pop() ?? coinType;
+  const known: Record<string, string> = { SPRING_SUI: 'sSUI', CERT: 'vSUI', BLUE: 'BLUE', DEEP: 'DEEP' };
+  return known[last] ?? last;
+}
+
+/** Reward symbols a suilend market emits ([] for a no-reward market). */
+export function marketRewards(market: SuilendMarketConfig): string[] {
+  return market.reward.kind === 'none' ? [] : [rewardSymbol(market.reward.rewardType)];
+}
+
+/** The distinct set of bonus reward tokens a vault harvests across all its markets + NAVI. */
+export function vaultRewards(vault: VaultConfig): string[] {
+  const set = new Set<string>();
+  for (const m of vault.suilendMarkets) for (const r of marketRewards(m)) set.add(r);
+  if (vault.navi.rewards) set.add(rewardSymbol(vault.navi.rewards.rewardType));
+  return [...set];
+}
+
+/** Display label for a protocol-allocation key ('scallop' | 'suilend:<id>' | 'navi'). */
+export function protocolLabel(key: string): string {
+  if (key === 'scallop') return 'Scallop';
+  if (key === 'navi') return 'NAVI';
+  if (key.startsWith('suilend:')) {
+    const m = key.slice('suilend:'.length);
+    return m === 'main' ? 'Suilend' : `Suilend (${m.charAt(0).toUpperCase() + m.slice(1)})`;
+  }
+  return key;
 }

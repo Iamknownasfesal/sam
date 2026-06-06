@@ -32,8 +32,16 @@ export interface VaultState {
 }
 
 export interface ProtocolAllocation {
-  /** Adapter witness / protocol type name. */
-  protocol: 'scallop' | 'suilend' | string;
+  /** Allocation key: 'scallop' | 'suilend:<market>' | 'navi'. */
+  protocol: 'scallop' | 'navi' | string;
+  /** Base protocol of this allocation. */
+  protocolKind: 'scallop' | 'suilend' | 'navi';
+  /** Suilend market id ('main' | 'ember' | 'matrixdock'); undefined for scallop/navi. */
+  market?: string;
+  /** Human label, e.g. 'Suilend (Ember)'. */
+  label: string;
+  /** Bonus reward tickers this allocation harvests (e.g. ['BLUE']); [] if none. */
+  rewards: string[];
   adapterId: string;
   /** Underlying deployed in this protocol (base units). */
   amount: bigint;
@@ -43,6 +51,41 @@ export interface ProtocolAllocation {
   apr: number;
   /** Available depth, Fixed18 raw. */
   depth: bigint;
+}
+
+/** A live incentive stream: extra underlying that vests into the vault linearly over a window, lifting
+ * the share price for everyone. Null when the deployed contract has no active incentive. */
+export interface Incentive {
+  /** Total underlying funded into the current stream (base units). */
+  total: bigint;
+  /** Amount already vested into earnings (base units). */
+  released: bigint;
+  /** Underlying still in the stream reserve, yet to vest (base units). */
+  reserve: bigint;
+  startMs: number;
+  endMs: number;
+  /** Whether the stream is still vesting right now. */
+  active: boolean;
+}
+
+export type ActivityKind = 'deposit' | 'withdraw' | 'earnings' | 'rebalance';
+
+/** A vault-level on-chain event, normalized for display / indexing. */
+export interface ActivityEvent {
+  /** Unique id: `${txDigest}:${eventSeq}`. */
+  id: string;
+  vaultId: string;
+  kind: ActivityKind;
+  /** Acting address (depositor/withdrawer/rebalancer); null for earnings. */
+  sender: string | null;
+  /** Underlying moved (base units): deposited, withdrawn, or earnings value. */
+  coinInAmount: bigint;
+  /** samCoin minted/burned (base units); 0 for earnings/rebalance. */
+  samAmount: bigint;
+  /** Fee taken (base units). */
+  feeTaken: bigint;
+  timestampMs: number;
+  txDigest: string;
 }
 
 export interface VaultInfo extends VaultState {

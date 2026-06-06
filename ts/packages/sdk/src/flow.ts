@@ -1,11 +1,13 @@
 /**
- * PTB orchestration for the 3-protocol vaults. Because NAVI and Suilend pin incompatible Switchboard
- * versions, the Scallop/Suilend (`adapters::flow`) and NAVI (`naviAdapter::flow`) halves live in
- * separate Move packages; here we chain them across a single programmable transaction. The hot-potato
- * objects (ProtocolRequest, the rebalance/withdraw request vectors) flow between commands.
+ * PTB orchestration for the multi-protocol vaults. Because NAVI and Suilend pin incompatible Switchboard
+ * versions, each protocol's adapter lives in its own Move package (`scallop`, `suilend`, `naviAdapter`);
+ * here we chain their `flow` modules across a single programmable transaction. A vault may hold several
+ * Suilend markets (the main pool plus isolated markets, each its own `LendingMarket<Pool>`), so the
+ * Suilend leg loops over `vault.suilendMarkets`. The hot-potato objects (ProtocolRequest, the
+ * rebalance/withdraw request vectors) flow between commands.
  */
 import type { Transaction, TransactionObjectArgument } from '@mysten/sui/transactions';
-import type { SamConfig, VaultConfig } from './config.js';
+import type { SamConfig, SuilendMarketConfig, VaultConfig } from './config.js';
 
 type Arg = TransactionObjectArgument;
 
@@ -13,30 +15,26 @@ function refs(config: SamConfig, vault: VaultConfig) {
   const o = vault;
   return {
     SAM: config.packages.sam,
-    ADP: config.packages.adapters,
+    SCA: config.packages.scallop,
+    SUI: config.packages.suilend,
     NAV: config.packages.naviAdapter,
-    AV: config.allowedVersions,
     CLOCK: config.clock,
     SYS: config.suiSystemState,
     state: o.state,
     scallop: o.adapters.scallop,
-    suilend: o.adapters.suilend,
     navi: o.adapters.navi,
     market: o.scallop.market,
     version: o.scallop.version,
-    lm: o.suilend.lendingMarket,
     storage: o.navi.storage,
     pool: o.navi.pool,
     iv2: o.navi.incentiveV2,
     iv3: o.navi.incentiveV3,
     oracle: o.navi.priceOracle,
-    naviOracle: o.navi.oracle,
-    naviPriceOracle: o.navi.priceOracle,
-    // type-arg tuples
-    TSS: [o.scallop.poolType, o.suilend.poolType, o.samCoinType], // ScallopPool, SuilendPool, SamCoin
-    TSSC: [o.scallop.poolType, o.suilend.poolType, o.coinType, o.samCoinType], // + CoinIn
-    TCS: [o.coinType, o.samCoinType], // CoinIn, SamCoin
+    SCA_T: [o.scallop.poolType, o.coinType, o.samCoinType], // ScallopPool, CoinIn, SamCoin
+    TCS: [o.coinType, o.samCoinType], // CoinIn, SamCoin (NAVI)
     staked: o.staked,
+    coinType: o.coinType,
+    samCoinType: o.samCoinType,
   };
 }
 
@@ -68,49 +66,80 @@ export function refreshNaviPrice(tx: Transaction, config: SamConfig, vault: Vaul
   });
 }
 
-/** Approve all three protocols onto the shared request. */
+/** Approve one Suilend market onto the shared request, picking the wrapper that matches its reward kind. */
+function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: SuilendMarketConfig, ptr: Arg, avs: Arg) {
+  const o = (id: string) => tx.object(id);
+  const base = [o(r.state), ptr, o(m.adapter), o(m.lendingMarket)];
+  if (m.staked) {
+    tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_sui`, typeArguments: [m.poolType, r.samCoinType], arguments: [...base, o(r.SYS), o(r.CLOCK), avs] });
+    return;
+  }
+  const rw = m.reward;
+  if (rw.kind === 'lst') {
+    tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_lst`, typeArguments: [m.poolType, r.coinType, r.samCoinType, rw.rewardType], arguments: [...base, o(rw.cetusConfig), o(rw.lstInfo), o(r.SYS), o(rw.midPool), o(r.CLOCK), avs] });
+  } else if (rw.kind === 'cetus') {
+    tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_reward`, typeArguments: [m.poolType, r.coinType, r.samCoinType, rw.rewardType, rw.midType], arguments: [...base, o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool), o(r.CLOCK), avs] });
+  } else {
+    tx.moveCall({ target: `${r.SUI}::flow::approve_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [...base, o(r.CLOCK), avs] });
+  }
+}
+
+/** Approve all protocols onto the shared request. */
 export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, ptr: Arg, avs: Arg) {
   const r = refs(config, vault);
   const o = (id: string) => tx.object(id);
   // NAVI's approve harvests yield by withdrawing, which values the account against the oracle - refresh
   // the price first so it doesn't abort on staleness.
   refreshNaviPrice(tx, config, vault);
+
+  // Scallop pays no reward; the same approve serves staked and non-staked reserves.
+  tx.moveCall({ target: `${r.SCA}::flow::approve_scallop`, typeArguments: r.SCA_T, arguments: [o(r.state), ptr, o(r.scallop), o(r.market), o(r.version), o(r.CLOCK), avs] });
+
+  // Suilend: one approve per market.
+  for (const m of vault.suilendMarkets) approveSuilendMarket(tx, r, m, ptr, avs);
+
+  // NAVI.
   if (r.staked) {
-    tx.moveCall({ target: `${r.ADP}::flow::approve_sui`, typeArguments: r.TSS, arguments: [o(r.state), ptr, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(r.SYS), o(r.CLOCK), avs] });
-    tx.moveCall({ target: `${r.NAV}::navi_adapter::approve_protocol_request_sui`, typeArguments: r.TCS, arguments: [o(r.navi), o(r.state), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), ptr, avs] });
+    tx.moveCall({ target: `${r.NAV}::flow::approve_navi_sui`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
+  } else if (vault.navi.rewards) {
+    const rw = vault.navi.rewards;
+    // vSUI emissions: claim vSUI and swap vSUI -> SUI -> USDC on Cetus once over the floor.
+    tx.moveCall({
+      target: `${r.NAV}::flow::approve_navi_reward`,
+      typeArguments: [...r.TCS, rw.rewardType, rw.midType],
+      arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(rw.rewardFund), o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool), avs],
+    });
   } else {
-    const rw = vault.suilend.rewards;
-    if (rw) {
-      // Suilend reserve pays sSUI emissions: accumulate, then redeem sSUI -> SUI (SpringSUI) and swap
-      // SUI -> USDC on Cetus once the buffer crosses the floor.
-      tx.moveCall({
-        target: `${r.ADP}::flow::approve_usdc_lst`,
-        typeArguments: [vault.scallop.poolType, vault.suilend.poolType, vault.coinType, vault.samCoinType, rw.rewardType],
-        arguments: [o(r.state), ptr, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(rw.cetusConfig), o(rw.lstInfo), o(r.SYS), o(rw.midPool), o(r.CLOCK), avs],
-      });
-    } else {
-      tx.moveCall({ target: `${r.ADP}::flow::approve`, typeArguments: r.TSSC, arguments: [o(r.state), ptr, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(r.CLOCK), avs] });
-    }
-    tx.moveCall({ target: `${r.NAV}::navi_adapter::approve_protocol_request`, typeArguments: r.TCS, arguments: [o(r.navi), o(r.state), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), ptr, avs] });
+    tx.moveCall({ target: `${r.NAV}::flow::approve_navi`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
   }
 }
 
-/** Deploy the rebalance requests across all three protocols. */
+/** Deploy the rebalance requests across all protocols. Each adapter consumes its own requests and passes
+ * the leftover vector to the next; the Suilend markets chain one after another. */
 export function allocate(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg) {
   const r = refs(config, vault);
   const o = (id: string) => tx.object(id);
-  const leftover = tx.moveCall({ target: `${r.ADP}::flow::allocate`, typeArguments: r.TSSC, arguments: [o(r.state), requests, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(r.CLOCK), avs] });
+  let leftover = tx.moveCall({ target: `${r.SCA}::flow::allocate_scallop`, typeArguments: r.SCA_T, arguments: [o(r.state), requests, o(r.scallop), o(r.market), o(r.version), o(r.CLOCK), avs] });
+  for (const m of vault.suilendMarkets) {
+    leftover = tx.moveCall({ target: `${r.SUI}::flow::allocate_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [o(r.state), leftover, o(m.adapter), o(m.lendingMarket), o(r.CLOCK), avs] });
+  }
   tx.moveCall({ target: `${r.NAV}::flow::allocate`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
 }
 
-/** Fill all three protocols' withdraw requests; returns the fully-filled vector to consume. */
+/** Fill all protocols' withdraw requests; returns the fully-filled vector to consume. */
 export function fill(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg): Arg {
   const r = refs(config, vault);
   const o = (id: string) => tx.object(id);
-  if (r.staked) {
-    const left = tx.moveCall({ target: `${r.ADP}::flow::fill_sui`, typeArguments: r.TSS, arguments: [o(r.state), requests, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(r.SYS), o(r.CLOCK), avs] });
-    return tx.moveCall({ target: `${r.NAV}::flow::fill_sui`, typeArguments: r.TCS, arguments: [o(r.state), left, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
+  let leftover = tx.moveCall({ target: `${r.SCA}::flow::fill_scallop`, typeArguments: r.SCA_T, arguments: [o(r.state), requests, o(r.scallop), o(r.market), o(r.version), o(r.CLOCK), avs] });
+  for (const m of vault.suilendMarkets) {
+    if (m.staked) {
+      leftover = tx.moveCall({ target: `${r.SUI}::flow::fill_suilend_sui`, typeArguments: [m.poolType, r.samCoinType], arguments: [o(r.state), leftover, o(m.adapter), o(m.lendingMarket), o(r.SYS), o(r.CLOCK), avs] });
+    } else {
+      leftover = tx.moveCall({ target: `${r.SUI}::flow::fill_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [o(r.state), leftover, o(m.adapter), o(m.lendingMarket), o(r.CLOCK), avs] });
+    }
   }
-  const left = tx.moveCall({ target: `${r.ADP}::flow::fill`, typeArguments: r.TSSC, arguments: [o(r.state), requests, o(r.scallop), o(r.suilend), o(r.market), o(r.version), o(r.lm), o(r.CLOCK), avs] });
-  return tx.moveCall({ target: `${r.NAV}::flow::fill`, typeArguments: r.TCS, arguments: [o(r.state), left, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
+  if (r.staked) {
+    return tx.moveCall({ target: `${r.NAV}::flow::fill_sui`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
+  }
+  return tx.moveCall({ target: `${r.NAV}::flow::fill`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
 }

@@ -1,9 +1,21 @@
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
 import { Transaction, coinWithBalance, type TransactionObjectArgument } from '@mysten/sui/transactions';
-import { CONFIGS, getVault, type Network, type SamConfig, type VaultConfig } from './config.js';
+import {
+  CONFIGS,
+  getVault,
+  marketRewards,
+  protocolLabel,
+  rewardSymbol,
+  type Network,
+  type SamConfig,
+  type VaultConfig,
+} from './config.js';
 import { fixed18ToNumber, parseFixed18 } from './fixed18.js';
 import type {
+  ActivityEvent,
+  ActivityKind,
   FeeConfig,
+  Incentive,
   ProtocolAllocation,
   Quote,
   VaultInfo,
@@ -105,10 +117,27 @@ export class SamClient {
   /** Per-protocol allocations + learned APR, read straight from the adapter objects. */
   async getAllocations(id: string): Promise<ProtocolAllocation[]> {
     const vault = this.vault(id);
-    const ids = [
-      { protocol: 'scallop' as const, adapterId: vault.adapters.scallop },
-      { protocol: 'suilend' as const, adapterId: vault.adapters.suilend },
-      { protocol: 'navi' as const, adapterId: vault.adapters.navi },
+    const ids: {
+      protocol: string;
+      protocolKind: 'scallop' | 'suilend' | 'navi';
+      market?: string;
+      rewards: string[];
+      adapterId: string;
+    }[] = [
+      { protocol: 'scallop', protocolKind: 'scallop', rewards: [], adapterId: vault.adapters.scallop },
+      ...vault.suilendMarkets.map((m) => ({
+        protocol: `suilend:${m.id}`,
+        protocolKind: 'suilend' as const,
+        market: m.id,
+        rewards: marketRewards(m),
+        adapterId: m.adapter,
+      })),
+      {
+        protocol: 'navi',
+        protocolKind: 'navi' as const,
+        rewards: vault.navi.rewards ? [rewardSymbol(vault.navi.rewards.rewardType)] : [],
+        adapterId: vault.adapters.navi,
+      },
     ];
     const objs = await this.sui.multiGetObjects({
       ids: ids.map((i) => i.adapterId),
@@ -128,12 +157,106 @@ export class SamClient {
     const total = raw.reduce((acc, r) => acc + r.amount, 0n);
     return raw.map((r) => ({
       protocol: r.protocol,
+      protocolKind: r.protocolKind,
+      market: r.market,
+      label: protocolLabel(r.protocol),
+      rewards: r.rewards,
       adapterId: r.adapterId,
       amount: r.amount,
       allocation: total === 0n ? 0 : Number(r.amount) / Number(total),
       apr: r.apr,
       depth: 0n,
     }));
+  }
+
+  /** Live incentive stream for a vault (null if the deployed contract has no incentive field/stream). */
+  async getIncentive(id: string, nowMs = Date.now()): Promise<Incentive | null> {
+    const vault = this.vault(id);
+    const innerId = await this.innerStateId(vault);
+    const obj = await this.sui.getObject({ id: innerId, options: { showContent: true } });
+    const content = obj.data?.content;
+    if (!content || content.dataType !== 'moveObject') return null;
+    const wrapper = content.fields as Record<string, any>;
+    const f = (wrapper.value?.fields ?? wrapper) as Record<string, any>;
+    const inc = f.incentive?.fields;
+    if (!inc) return null; // contract predates the incentive feature
+    const total = num(inc.total);
+    const released = num(inc.released);
+    const reserve = num(inc.reserve);
+    const startMs = Number(num(inc.start_ms));
+    const endMs = Number(num(inc.end_ms));
+    return {
+      total,
+      released,
+      reserve,
+      startMs,
+      endMs,
+      active: total > 0n && reserve > 0n && nowMs < endMs,
+    };
+  }
+
+  /** Vault-level activity (deposits / withdrawals / earnings / rebalances) from on-chain events. Pass a
+   * `cursor` to page; `order: 'ascending'` for incremental indexing, `'descending'` for newest-first. */
+  async getActivity(
+    opts: { cursor?: { txDigest: string; eventSeq: string } | null; limit?: number; order?: 'ascending' | 'descending' } = {},
+  ): Promise<{ events: ActivityEvent[]; nextCursor: { txDigest: string; eventSeq: string } | null; hasNextPage: boolean }> {
+    // sam wraps every event as `event_wrapper::Event<sam_events::X>`, so filter by that module and
+    // unwrap the inner struct in parseActivity.
+    const query: any = {
+      query: { MoveEventModule: { package: this.config.packages.samType, module: 'event_wrapper' } },
+      limit: opts.limit ?? 50,
+      order: opts.order ?? 'descending',
+    };
+    if (opts.cursor) query.cursor = opts.cursor; // a null cursor is rejected by the RPC; omit it instead
+    const res = await this.sui.queryEvents(query);
+    const events = res.data.map((e) => this.parseActivity(e)).filter((e): e is ActivityEvent => e !== null);
+    return { events, nextCursor: res.nextCursor ?? null, hasNextPage: res.hasNextPage };
+  }
+
+  /** Map a raw wrapped sam event to a normalized ActivityEvent, or null if it isn't a headline activity
+   * event (deposit/withdraw/earnings/rebalance) for a configured vault. */
+  private parseActivity(e: any): ActivityEvent | null {
+    // type looks like `<pkg>::event_wrapper::Event<<pkg>::sam_events::Deposit>`.
+    const inner = (e.type ?? '').match(/sam_events::(\w+)/)?.[1] ?? '';
+    const kindMap: Record<string, ActivityKind> = {
+      Deposit: 'deposit',
+      Withdraw: 'withdraw',
+      Earnings: 'earnings',
+      Rebalance: 'rebalance',
+    };
+    const kind = kindMap[inner];
+    if (!kind) return null; // skips ProtocolWithdraw / admin events
+    // The inner struct is wrapped: parsedJson is `{ pos0: { ...fields } }`.
+    const j = (e.parsedJson?.pos0 ?? e.parsedJson) ?? {};
+
+    // Resolve the vault by the event's coin_in / sam_coin type names (earnings only carries coin_in).
+    const norm = (t: any): string => {
+      const name = typeof t === 'string' ? t : t?.name ?? '';
+      return name ? `0x${name.replace(/^0x/, '')}`.toLowerCase() : '';
+    };
+    const coinIn = norm(j.coin_in ?? j.earnings_coin);
+    const samCoin = norm(j.sam_coin);
+    const vault = this.config.vaults.find((v) => {
+      const c = v.coinType.toLowerCase();
+      const s = v.samCoinType.toLowerCase();
+      return samCoin ? c === coinIn && s === samCoin : c === coinIn;
+    });
+    if (!vault) return null;
+
+    const sender = (j.sender ?? j.rebalancer ?? null) as string | null;
+    const coinInAmount =
+      kind === 'earnings' ? num(j.earnings_value) : num(j.coin_in_amount);
+    return {
+      id: `${e.id.txDigest}:${e.id.eventSeq}`,
+      vaultId: vault.id,
+      kind,
+      sender,
+      coinInAmount,
+      samAmount: num(j.sam_amount),
+      feeTaken: num(j.fee_taken),
+      timestampMs: Number(e.timestampMs ?? 0),
+      txDigest: e.id.txDigest,
+    };
   }
 
   async getVaultInfo(id: string): Promise<VaultInfo> {
@@ -200,7 +323,7 @@ export class SamClient {
     const [sam, requests] = tx.moveCall({
       target: `${c.packages.sam}::state::deposit_and_rebalance`,
       typeArguments: [vault.coinType, vault.samCoinType],
-      arguments: [tx.object(vault.state), coinIn, ptr, avs],
+      arguments: [tx.object(vault.state), coinIn, ptr, tx.object(c.clock), avs],
     });
     flow.allocate(tx, c, vault, requests!, avs);
     return sam!;
@@ -216,7 +339,7 @@ export class SamClient {
     const [balance, requests] = tx.moveCall({
       target: `${c.packages.sam}::state::withdraw`,
       typeArguments: [vault.coinType, vault.samCoinType],
-      arguments: [tx.object(vault.state), samCoin, ptr, avs],
+      arguments: [tx.object(vault.state), samCoin, ptr, tx.object(c.clock), avs],
     });
     const filled = flow.fill(tx, c, vault, requests!, avs);
     const coin = tx.moveCall({
