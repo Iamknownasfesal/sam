@@ -1,7 +1,7 @@
 import { Elysia, t } from 'elysia';
 import { cors } from '@elysiajs/cors';
 import { swagger } from '@elysiajs/swagger';
-import { SamClient } from '@sam/sdk';
+import { SamClient, vaultRewards } from '@sam/sdk';
 import { config } from './config.js';
 import { IndexerDb } from './db.js';
 import { PythPriceProvider } from './prices.js';
@@ -31,7 +31,8 @@ if (config.runKeeper) {
 // --- serializers ----------------------------------------------------------
 
 async function vaultSummary(id: string) {
-  const info = await sam.getVaultInfo(id);
+  const vaultCfg = sam.vault(id);
+  const [info, incentiveRaw] = await Promise.all([sam.getVaultInfo(id), sam.getIncentive(id).catch(() => null)]);
   const latest = db.latest(id);
   const underlyingUsd = await prices.usd(symbolOf(info.coinType, info.symbol));
   const scale = 10 ** info.decimals;
@@ -72,18 +73,65 @@ async function vaultSummary(id: string) {
     realizedApy: indexer.currentApy(id),
     fees: info.fees,
     protocolCount: info.allocations.length,
-    yieldSources: info.allocations.map((a) => a.protocol),
-    // Bonus reward emissions the vault harvests on top of the base supply yield. Suilend's USDC
-    // reserve pays SpringSUI (a SUI LST), claimed and swapped to the underlying - surfaced as SUI.
-    rewards: sam.vaults().find((v) => v.id === id)?.suilend.rewards ? ['SUI'] : [],
+    yieldSources: info.allocations.map((a) => a.label),
+    // Bonus reward emissions the vault harvests on top of base supply yield (each market's reward is
+    // claimed and swapped to the underlying): Suilend main = sSUI, Ember = BLUE, Matrixdock = DEEP,
+    // NAVI = vSUI.
+    rewards: vaultRewards(vaultCfg),
     allocations: info.allocations.map((a) => ({
       protocol: a.protocol,
+      protocolKind: a.protocolKind,
+      market: a.market ?? null,
+      label: a.label,
+      rewards: a.rewards,
       adapterId: a.adapterId,
       amount: a.amount.toString(),
       allocation: a.allocation,
       apr: rateFor(a),
     })),
+    incentive: incentiveSummary(incentiveRaw, Number(info.totalCoinIn), scale, underlyingUsd),
     updatedAt: latest?.ts ?? Date.now(),
+  };
+}
+
+/** Serialize an activity row for the API (amounts stay strings to preserve u64 precision). */
+function activityDto(r: import('./db.js').ActivityRow) {
+  return {
+    id: r.id,
+    vaultId: r.vaultId,
+    kind: r.kind,
+    sender: r.sender,
+    coinInAmount: r.coinInAmount,
+    samAmount: r.samAmount,
+    feeTaken: r.feeTaken,
+    ts: r.timestampMs,
+    txDigest: r.txDigest,
+  };
+}
+
+/** Shape the raw incentive stream for the API, computing the daily drip + the APR boost it adds. */
+function incentiveSummary(
+  inc: Awaited<ReturnType<typeof sam.getIncentive>>,
+  totalCoinIn: number,
+  scale: number,
+  underlyingUsd: number,
+) {
+  if (!inc || !inc.active) return null;
+  const durationMs = Math.max(1, inc.endMs - inc.startMs);
+  const total = Number(inc.total);
+  const perYear = (total / durationMs) * (365 * 24 * 3600e3);
+  const perDay = (total / durationMs) * (24 * 3600e3);
+  // APR boost = annualized vesting flow over the principal it lifts.
+  const aprBoost = totalCoinIn > 0 ? perYear / totalCoinIn : 0;
+  return {
+    total: inc.total.toString(),
+    released: inc.released.toString(),
+    reserve: inc.reserve.toString(),
+    startMs: inc.startMs,
+    endMs: inc.endMs,
+    perDay: perDay / scale,
+    perDayUsd: (perDay / scale) * underlyingUsd,
+    aprBoost,
   };
 }
 
@@ -190,6 +238,34 @@ const app = new Elysia()
     {
       params: t.Object({ id: t.String() }),
       query: t.Object({ range: t.Optional(t.String()) }),
+    },
+  )
+
+  // Vault activity feed (deposits / withdrawals / harvests / rebalances), newest first.
+  .get(
+    '/api/vaults/:id/activity',
+    ({ params, query }) => {
+      const limit = Math.min(Number(query.limit ?? 50) || 50, 200);
+      const before = query.before ? Number(query.before) : undefined;
+      return db.activity(params.id, limit, before).map(activityDto);
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      query: t.Object({ limit: t.Optional(t.String()), before: t.Optional(t.String()) }),
+    },
+  )
+
+  // A user's deposit/withdraw history across all vaults, newest first.
+  .get(
+    '/api/users/:address/activity',
+    ({ params, query }) => {
+      const limit = Math.min(Number(query.limit ?? 50) || 50, 200);
+      const before = query.before ? Number(query.before) : undefined;
+      return db.userActivity(params.address, limit, before).map(activityDto);
+    },
+    {
+      params: t.Object({ address: t.String() }),
+      query: t.Object({ limit: t.Optional(t.String()), before: t.Optional(t.String()) }),
     },
   )
 

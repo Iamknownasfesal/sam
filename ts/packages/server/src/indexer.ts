@@ -73,6 +73,43 @@ export class Indexer {
     return out;
   }
 
+  /** Page forward through new vault events (Deposit/Withdraw/Earnings/Rebalance) from the stored cursor
+   * and persist them. Idempotent: re-seen events are ignored by the unique id. */
+  async indexActivity(maxPages = 20): Promise<number> {
+    const raw = this.db.getMeta('activity_cursor');
+    let cursor = raw ? (JSON.parse(raw) as { txDigest: string; eventSeq: string }) : null;
+    let inserted = 0;
+    for (let page = 0; page < maxPages; page++) {
+      let res;
+      try {
+        res = await this.sam.getActivity({ cursor, limit: 50, order: 'ascending' });
+      } catch (err) {
+        console.error('[indexer] activity page failed:', err);
+        break;
+      }
+      for (const e of res.events) {
+        this.db.insertEvent({
+          id: e.id,
+          vaultId: e.vaultId,
+          kind: e.kind,
+          sender: e.sender,
+          coinInAmount: e.coinInAmount.toString(),
+          samAmount: e.samAmount.toString(),
+          feeTaken: e.feeTaken.toString(),
+          timestampMs: e.timestampMs,
+          txDigest: e.txDigest,
+        });
+        inserted++;
+      }
+      if (res.nextCursor) {
+        cursor = res.nextCursor;
+        this.db.setMeta('activity_cursor', JSON.stringify(cursor));
+      }
+      if (!res.hasNextPage) break;
+    }
+    return inserted;
+  }
+
   /** Realized APY over a trailing window from share-price growth, or null when the window has no data. */
   apyOverWindow(vaultId: string, windowMs: number, now = Date.now()): number | null {
     const latest = this.db.latest(vaultId);
@@ -116,10 +153,15 @@ export class Indexer {
     };
   }
 
+  private tick(): void {
+    void this.snapshot();
+    void this.indexActivity();
+  }
+
   start(intervalMs: number): void {
     if (this.timer) return;
-    void this.snapshot();
-    this.timer = setInterval(() => void this.snapshot(), intervalMs);
+    this.tick();
+    this.timer = setInterval(() => this.tick(), intervalMs);
   }
 
   stop(): void {
