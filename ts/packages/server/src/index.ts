@@ -79,7 +79,9 @@ async function vaultSummary(id: string) {
     realizedApy: indexer.currentApy(id),
     fees: info.fees,
     protocolCount: info.allocations.length,
-    yieldSources: info.allocations.map((a) => a.label),
+    // Distinct base protocols for the logo strip (Suilend's isolated markets collapse to one Suilend
+    // mark); the per-market breakdown lives on the vault detail page.
+    yieldSources: [...new Set(info.allocations.map((a) => a.protocolKind))],
     // Bonus reward emissions the vault harvests on top of base supply yield (each market's reward is
     // claimed and swapped to the underlying): Suilend main = sSUI, Ember = BLUE, Matrixdock = DEEP,
     // NAVI = vSUI.
