@@ -39,19 +39,19 @@ export default function TokenDetailPage() {
                 {fmtPct(vault.apy.current)} APY
               </span>
               {vault.rewards && vault.rewards.length > 0 && (
-                <div className="ml-auto hidden sm:flex items-center gap-1.5">
-                  <span className="text-[10px] uppercase tracking-wide text-[var(--color-faint)]">
-                    auto-swapped
-                  </span>
-                  {vault.rewards.map((r) => (
-                    <span
+                <div
+                  className="ml-auto hidden sm:flex items-center gap-1"
+                  title={`Liquidity rewards (${vault.rewards.join(', ')}) are auto-harvested and swapped to ${underlyingSymbol(vault)} — already counted in the APY`}
+                >
+                  {vault.rewards.map((r, i) => (
+                    <TokenIcon
                       key={r}
-                      className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-muted)] ring-1 ring-[var(--color-border)]"
-                      title={`${r} liquidity rewards are auto-harvested and swapped to ${underlyingSymbol(vault)} — already counted in the APY`}
-                    >
-                      {r}
-                    </span>
+                      symbol={r}
+                      className={`h-5 w-5 ring-1 ring-[var(--color-bg)]${i > 0 ? ' -ml-2' : ''}`}
+                    />
                   ))}
+                  <span className="px-0.5 text-xs text-[var(--color-faint)]">→</span>
+                  <TokenIcon symbol={underlyingSymbol(vault)} className="h-5 w-5" />
                 </div>
               )}
             </div>
@@ -181,9 +181,11 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
             <span
               key={r}
               title={`${r} liquidity rewards are auto-harvested and swapped to ${underlying} — already counted in the APY`}
-              className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-muted)] ring-1 ring-[var(--color-border)]"
+              className="flex items-center gap-1 rounded-full bg-[var(--color-surface-2)] px-1.5 py-1 ring-1 ring-[var(--color-border)]"
             >
-              {r} <span className="text-[var(--color-faint)]">→</span> {underlying}
+              <TokenIcon symbol={r} className="h-4 w-4" />
+              <span className="text-[10px] leading-none text-[var(--color-faint)]">→</span>
+              <TokenIcon symbol={underlying} className="h-4 w-4" />
             </span>
           ))}
         </div>

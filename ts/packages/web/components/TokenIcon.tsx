@@ -9,6 +9,11 @@ import Image from 'next/image';
 const ASSETS: Record<string, string> = {
   SUI: '/tokens/sui.png',
   USDC: '/tokens/usdc.png',
+  // Reward tokens the vaults harvest + auto-swap to the underlying.
+  BLUE: '/tokens/blue.png',
+  DEEP: '/tokens/deep.svg',
+  VSUI: '/tokens/vsui.png',
+  SSUI: '/tokens/ssui.png',
 };
 
 const UNDERLYING: Record<string, string> = {
