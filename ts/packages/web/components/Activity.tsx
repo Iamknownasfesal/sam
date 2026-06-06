@@ -1,15 +1,25 @@
 'use client';
 
 import { SectionCard } from '@/components/Charts';
+import { ArrowDown, ArrowsLeftRight, Clover } from '@/components/icons';
 import { useActivity } from '@/lib/hooks';
 import { fromBaseUnits, fmtAmount, shortAddr, timeAgo } from '@/lib/format';
 import type { ActivityEvent, Vault } from '@/lib/api';
 
-const KIND: Record<string, { label: string; sign: string; cls: string }> = {
-  deposit: { label: 'Deposit', sign: '+', cls: 'text-[var(--color-accent)]' },
-  withdraw: { label: 'Withdraw', sign: '−', cls: 'text-[var(--color-fg)]' },
-  earnings: { label: 'Harvest', sign: '+', cls: 'text-[var(--color-accent)]' },
-  rebalance: { label: 'Rebalance', sign: '', cls: 'text-[var(--color-muted)]' },
+type KindMeta = {
+  label: string;
+  sign: string;
+  cls: string;
+  Icon: ({ className }: { className?: string }) => React.ReactElement;
+  rotate?: boolean;
+  iconCls?: string;
+};
+
+const KIND: Record<string, KindMeta> = {
+  deposit: { label: 'Deposit', sign: '+', cls: 'text-[var(--color-accent)]', Icon: ArrowDown, iconCls: 'text-[var(--color-accent)]' },
+  withdraw: { label: 'Withdraw', sign: '−', cls: 'text-[var(--color-fg)]', Icon: ArrowDown, rotate: true, iconCls: 'text-[var(--color-muted)]' },
+  earnings: { label: 'Harvest', sign: '+', cls: 'text-[var(--color-accent)]', Icon: Clover },
+  rebalance: { label: 'Rebalance', sign: '', cls: 'text-[var(--color-muted)]', Icon: ArrowsLeftRight, iconCls: 'text-[var(--color-muted)]' },
 };
 
 /** Recent on-chain vault activity (deposits, withdrawals, reward harvests, rebalances). */
@@ -42,10 +52,10 @@ function Row({ e, underlying, decimals }: { e: ActivityEvent; underlying: string
     <li className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
       <div className="flex items-center gap-3 min-w-0">
         <span
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--color-surface-2)] text-[11px] font-bold"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--color-surface-2)]"
           aria-hidden
         >
-          {meta.label[0]}
+          <meta.Icon className={`h-3.5 w-3.5 ${meta.iconCls ?? ''}${meta.rotate ? ' rotate-180' : ''}`} />
         </span>
         <div className="min-w-0">
           <div className="font-medium">{meta.label}</div>
