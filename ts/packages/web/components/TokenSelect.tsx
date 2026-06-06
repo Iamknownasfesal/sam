@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useCurrentAccount } from '@mysten/dapp-kit-react';
@@ -37,18 +37,34 @@ export function TokenSelect({
   const owner = useCurrentAccount()?.address;
   const tokensQ = useQuery({ queryKey: ['tokens'], queryFn: api.tokens, enabled: open && kind === 'token' });
   const vaultsQ = useQuery({ queryKey: ['vaults'], queryFn: api.vaults, enabled: open && kind === 'smart' });
+
+  // The coin types this modal lists, in canonical form. Used as the balance-query key so a wallet that
+  // changes (or freshly loaded token list) refetches.
+  const coinTypes =
+    kind === 'token'
+      ? (tokensQ.data ?? []).map((t) => t.coinType)
+      : (vaultsQ.data ?? []).map((v) => v.samCoinType);
+
+  // Fetch each listed token's balance with an exact getBalance rather than a single paginated
+  // listBalances: the gRPC list call only returns the first page, which silently drops coins (e.g.
+  // USDC) that fall past it. The list is always a handful of tokens, so per-coin reads are cheap.
   const balancesQ = useQuery({
-    queryKey: ['allBalances', owner],
-    queryFn: () => suiClient.core.listBalances({ owner: owner! }),
-    enabled: open && !!owner,
+    queryKey: ['selectBalances', owner, ...coinTypes.map((c) => normalizeStructTag(c)).sort()],
+    queryFn: async () => {
+      const m = new Map<string, bigint>();
+      await Promise.all(
+        coinTypes.map(async (coinType) => {
+          const r = await suiClient.core.getBalance({ owner: owner!, coinType });
+          m.set(normalizeStructTag(coinType), BigInt(r.balance.balance));
+        }),
+      );
+      return m;
+    },
+    enabled: open && !!owner && coinTypes.length > 0,
     refetchInterval: 5000,
   });
 
-  const balanceByType = useMemo(() => {
-    const m = new Map<string, bigint>();
-    for (const b of balancesQ.data?.balances ?? []) m.set(normalizeStructTag(b.coinType), BigInt(b.balance));
-    return m;
-  }, [balancesQ.data]);
+  const balanceByType = balancesQ.data ?? new Map<string, bigint>();
 
   if (!open) return null;
 

@@ -1,5 +1,6 @@
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
 import { Transaction, coinWithBalance, type TransactionObjectArgument } from '@mysten/sui/transactions';
+import { normalizeStructTag } from '@mysten/sui/utils';
 import {
   CONFIGS,
   getVault,
@@ -230,15 +231,22 @@ export class SamClient {
     const j = (e.parsedJson?.pos0 ?? e.parsedJson) ?? {};
 
     // Resolve the vault by the event's coin_in / sam_coin type names (earnings only carries coin_in).
+    // Type-name fields render with a padded 64-hex address (e.g. 0x000..002::sui::SUI) while the config
+    // may use the short form (0x2::sui::SUI), so canonicalize both sides before comparing.
     const norm = (t: any): string => {
       const name = typeof t === 'string' ? t : t?.name ?? '';
-      return name ? `0x${name.replace(/^0x/, '')}`.toLowerCase() : '';
+      if (!name) return '';
+      try {
+        return normalizeStructTag(`0x${name.replace(/^0x/, '')}`);
+      } catch {
+        return '';
+      }
     };
     const coinIn = norm(j.coin_in ?? j.earnings_coin);
     const samCoin = norm(j.sam_coin);
     const vault = this.config.vaults.find((v) => {
-      const c = v.coinType.toLowerCase();
-      const s = v.samCoinType.toLowerCase();
+      const c = normalizeStructTag(v.coinType);
+      const s = normalizeStructTag(v.samCoinType);
       return samCoin ? c === coinIn && s === samCoin : c === coinIn;
     });
     if (!vault) return null;
