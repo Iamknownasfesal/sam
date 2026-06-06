@@ -40,13 +40,16 @@ export default function TokenDetailPage() {
               </span>
               {vault.rewards && vault.rewards.length > 0 && (
                 <div className="ml-auto hidden sm:flex items-center gap-1.5">
+                  <span className="text-[10px] uppercase tracking-wide text-[var(--color-faint)]">
+                    auto-swapped
+                  </span>
                   {vault.rewards.map((r) => (
                     <span
                       key={r}
-                      className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-accent)] ring-1 ring-[var(--color-border)]"
-                      title={`Vault harvests ${r} rewards`}
+                      className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-muted)] ring-1 ring-[var(--color-border)]"
+                      title={`${r} liquidity rewards are auto-harvested and swapped to ${underlyingSymbol(vault)} — already counted in the APY`}
                     >
-                      +{r}
+                      {r}
                     </span>
                   ))}
                 </div>
@@ -159,11 +162,13 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
   const amountUsd = amount * underlyingUsd;
   return (
     <div className="bg-[var(--color-surface)] p-5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <ProtocolIcon name={a.protocolKind ?? a.protocol} className="h-7 w-7" />
-          <span className="font-semibold truncate">{a.label ?? a.protocol}</span>
-          <span className="text-xs text-[var(--color-accent)] shrink-0">{fmtPct(a.allocation, 1)}</span>
+          <ProtocolIcon name={a.protocolKind ?? a.protocol} className="h-7 w-7 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-semibold leading-tight break-words">{a.label ?? a.protocol}</div>
+            <div className="text-xs text-[var(--color-accent)]">{fmtPct(a.allocation, 1)} of vault</div>
+          </div>
         </div>
         <div className="text-right text-xs shrink-0">
           <div>{compactAmount(amount)} {underlying}</div>
@@ -175,10 +180,10 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
           {a.rewards.map((r) => (
             <span
               key={r}
-              title={`Harvests ${r} rewards, swapped to ${underlying}`}
-              className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-accent)] ring-1 ring-[var(--color-border)]"
+              title={`${r} liquidity rewards are auto-harvested and swapped to ${underlying} — already counted in the APY`}
+              className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-muted)] ring-1 ring-[var(--color-border)]"
             >
-              +{r}
+              {r} <span className="text-[var(--color-faint)]">→</span> {underlying}
             </span>
           ))}
         </div>
@@ -188,7 +193,6 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
         <KV k="PROTOCOL" v={a.label ?? a.protocol} />
         <KV k="AMOUNT" v={`${compactAmount(amount)} ${underlying}`} />
         <KV k="ALLOCATION" v={fmtPct(a.allocation, 1)} />
-        {a.rewards && a.rewards.length > 0 && <KV k="REWARDS" v={a.rewards.join(', ')} />}
         <KV
           k="APY"
           v={
