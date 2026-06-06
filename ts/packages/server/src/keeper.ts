@@ -78,6 +78,9 @@ export class Keeper {
           transaction: tx,
           options: { showEffects: true },
         });
+        // Wait until the fullnode has indexed this tx so the next vault (which may share objects such
+        // as the Suilend lending markets or Cetus pools) doesn't build against stale object versions.
+        if (res.digest) await this.sui.waitForTransaction({ digest: res.digest });
         const status = res.effects?.status?.status ?? 'unknown';
         if (status === 'success') {
           console.log(`[keeper] ${vault.id} rebalanced: ${res.digest}`);
