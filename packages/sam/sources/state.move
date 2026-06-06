@@ -16,6 +16,7 @@ use sam::{
 use std::type_name::TypeName;
 use sui::{
     balance::{Self, Balance},
+    clock::Clock,
     coin::{Coin, TreasuryCap},
     coin_registry::Currency,
     dynamic_field as dof
@@ -57,14 +58,27 @@ public fun deposit<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     coin_in: Coin<CoinIn>,
     protocol_request: ProtocolRequest<CoinIn>,
+    clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): Coin<SamCoin> {
     av.assert_pkg_version();
 
     let state = self.state_mut();
+    state.accrue_incentive(clock);
     state.consume_protocol_earnings(protocol_request);
     state.deposit(coin_in, ctx)
+}
+
+/// Vest the incentive that has accrued so far into the vault, lifting the share price for every holder.
+/// Permissionless; typically poked by the keeper each rebalance so the price reflects the stream to now.
+public fun accrue_incentive<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    clock: &Clock,
+    av: &AllowedVersions,
+) {
+    av.assert_pkg_version();
+    self.state_mut().accrue_incentive(clock);
 }
 
 /// Deposit and immediately deploy the resulting idle balance across protocols using the SAME
@@ -75,12 +89,14 @@ public fun deposit_and_rebalance<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     coin_in: Coin<CoinIn>,
     protocol_request: ProtocolRequest<CoinIn>,
+    clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): (Coin<SamCoin>, vector<RebalanceRequest<CoinIn>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();
+    state.accrue_incentive(clock);
     state.consume_protocol_earnings(protocol_request);
     let sam_coin = state.deposit(coin_in, ctx);
     let requests = state.rebalance_optimal(ctx);
@@ -91,12 +107,14 @@ public fun withdraw<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     sam_coin: Coin<SamCoin>,
     protocol_request: ProtocolRequest<CoinIn>,
+    clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();
+    state.accrue_incentive(clock);
     let liquidity = state.consume_protocol_earnings(protocol_request);
     state.withdraw(sam_coin, liquidity, ctx)
 }
@@ -108,12 +126,14 @@ public fun withdraw_and_rebalance<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     sam_coin: Coin<SamCoin>,
     protocol_request: ProtocolRequest<CoinIn>,
+    clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();
+    state.accrue_incentive(clock);
     let liquidity = state.consume_protocol_earnings(protocol_request);
     let (balance_out, withdraw_requests) = state.withdraw(sam_coin, liquidity, ctx);
     let rebalance_requests = state.rebalance_optimal(ctx);
@@ -187,6 +207,21 @@ public fun rebalance_optimal<CoinIn, SamCoin>(
 }
 
 // === Admin Functions ===
+
+/// Fund an incentive in the vault's own `CoinIn` that vests linearly over `duration_ms`. Mints no shares;
+/// as it vests it lifts the share price for every holder. `incentive` is the coin to vest; admin-gated so
+/// the vesting rate cannot be diluted by a dust top-up. `duration_ms = 0` vests immediately.
+public fun add_incentive<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    incentive: Coin<CoinIn>,
+    duration_ms: u64,
+    clock: &Clock,
+    av: &AllowedVersions,
+    _: &AdminWitness<SAM>,
+) {
+    av.assert_pkg_version();
+    self.state_mut().add_incentive(incentive.into_balance(), duration_ms, clock);
+}
 
 public fun set_paused<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
@@ -377,7 +412,7 @@ public fun fill_rebalance_request<CoinIn, SamCoin, Witness: drop>(
 // === View Functions ===
 
 public fun decimals<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): u8 {
-    self.state().get_metadata().decimals()
+    self.state().decimals()
 }
 
 // === Private Functions ===

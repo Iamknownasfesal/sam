@@ -20,14 +20,15 @@ use sam::{
 use std::{type_name::{Self, TypeName}, u64::min as min_u64};
 use sui::{
     balance::{Self, Balance},
+    clock::Clock,
     coin::{Self, TreasuryCap, Coin},
     coin_registry::Currency,
-    dynamic_field as df
+    vec_map::{Self, VecMap}
 };
 
-// === Allocation parameters (admin-configurable, stored on the state) ===
+// === Constants ===
 
-/// Default idle buffer - fraction of the vault total kept liquid for instant withdrawals (bps).
+/// Default idle buffer: fraction of the vault total kept liquid for instant withdrawals (bps).
 const DEFAULT_IDLE_BUFFER_BPS: u64 = 500; // 5%
 
 /// Default max fraction of a single rebalance that may go into one protocol (bps).
@@ -38,51 +39,12 @@ const DEFAULT_MAX_EXPOSURE_BPS: u64 = 7000; // 70%
 /// matters at the idle-buffer boundary, where `deployable` can be a handful of atomic units.
 const MIN_DEPLOY: u64 = 1_000;
 
-public struct AllocationConfig has copy, drop, store {
-    idle_buffer_bps: u64,
-    max_exposure_bps: u64,
-}
-
-public struct ConfigKey() has copy, drop, store;
-
-fun allocation_config<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): AllocationConfig {
-    if (df::exists(&state.id, ConfigKey())) {
-        *df::borrow(&state.id, ConfigKey())
-    } else {
-        AllocationConfig {
-            idle_buffer_bps: DEFAULT_IDLE_BUFFER_BPS,
-            max_exposure_bps: DEFAULT_MAX_EXPOSURE_BPS,
-        }
-    }
-}
-
-/// Admin: set the allocation parameters. `idle_buffer_bps` and `max_exposure_bps` are in basis points.
-public(package) fun set_allocation_config<CoinIn, SamCoin>(
-    state: &mut SamStateV1<CoinIn, SamCoin>,
-    idle_buffer_bps: u64,
-    max_exposure_bps: u64,
-) {
-    assert!(idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000, errors::invalid_allocation_config!());
-    let cfg = AllocationConfig { idle_buffer_bps, max_exposure_bps };
-    if (df::exists(&state.id, ConfigKey())) {
-        *df::borrow_mut(&mut state.id, ConfigKey()) = cfg;
-    } else {
-        df::add(&mut state.id, ConfigKey(), cfg);
-    }
-}
-
-public(package) fun get_allocation_config<CoinIn, SamCoin>(
-    state: &SamStateV1<CoinIn, SamCoin>,
-): (u64, u64) {
-    let cfg = allocation_config(state);
-    (cfg.idle_buffer_bps, cfg.max_exposure_bps)
-}
-
 // === Structs ===
 
 public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     id: UID,
     paused: bool,
+    decimals: u8,
     balance: Balance<CoinIn>,
     total_coin_in: u64,
     deployed_liquidity: Fixed18,
@@ -90,9 +52,31 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     exchange_rate: ExchangeRate,
     fees: FeeBalances<CoinIn>,
     fee_config: FeeConfig,
+    allocation_config: AllocationConfig,
+    incentive: IncentiveStream<CoinIn>,
+    points: VecMap<TypeName, ProtocolPoint>,
     registry: ExtendedField<ProtocolRegistry>,
     treasury: ExtendedField<SamTreasury<SamCoin>>,
     metadata: ExtendedField<SamMetadata>,
+}
+
+/// Allocation parameters for the rebalancer, in basis points. `idle_buffer_bps` is the fraction of the
+/// vault kept liquid for instant withdrawals; `max_exposure_bps` caps how much of a single rebalance may
+/// go into one protocol.
+public struct AllocationConfig has copy, drop, store {
+    idle_buffer_bps: u64,
+    max_exposure_bps: u64,
+}
+
+/// An incentive denominated in the vault's `CoinIn` that vests into the vault linearly over time. The
+/// unreleased `reserve` is held off the books (not part of `total_coin_in`, so it is not withdrawable);
+/// `total - released` of it vests between `start_ms` and `end_ms` and is folded into earnings as it does.
+public struct IncentiveStream<phantom CoinIn> has store {
+    reserve: Balance<CoinIn>,
+    total: u64,
+    released: u64,
+    start_ms: u64,
+    end_ms: u64,
 }
 
 // === Package Functions ===
@@ -109,6 +93,7 @@ public(package) fun new<CoinIn, SamCoin>(
     let state = SamStateV1<CoinIn, SamCoin> {
         id: object::new(ctx),
         paused: false,
+        decimals: currency.decimals(),
         balance: balance::zero(),
         total_coin_in: 0,
         deployed_liquidity: fixed18::zero(),
@@ -116,6 +101,18 @@ public(package) fun new<CoinIn, SamCoin>(
         exchange_rate: exchange_rate::empty(),
         fee_config: fee_config::new(),
         fees: fee_balances::new(),
+        allocation_config: AllocationConfig {
+            idle_buffer_bps: DEFAULT_IDLE_BUFFER_BPS,
+            max_exposure_bps: DEFAULT_MAX_EXPOSURE_BPS,
+        },
+        incentive: IncentiveStream {
+            reserve: balance::zero(),
+            total: 0,
+            released: 0,
+            start_ms: 0,
+            end_ms: 0,
+        },
+        points: vec_map::empty(),
         registry: extended_field::new(registry, ctx),
         treasury: extended_field::new(sam_treasury, ctx),
         metadata: extended_field::new(sam_metadata, ctx),
@@ -149,7 +146,7 @@ public(package) fun deposit<CoinIn, SamCoin>(
 
     state.total_coin_in = state.total_coin_in + coin_value;
 
-    let decimals = state.metadata.borrow().decimals();
+    let decimals = state.decimals;
     let deposit_amount = fixed18::u64_to_fixed18(coin_value, decimals);
 
     state.available_liquidity = state.available_liquidity.add(deposit_amount);
@@ -184,7 +181,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
 
     let mut coin_in_balance = state.balance.split(min_u64(coin_in_amount, balance));
 
-    let decimals = state.metadata.borrow().decimals();
+    let decimals = state.decimals;
 
     state.available_liquidity =
         state
@@ -334,7 +331,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
 
     let registry = state.registry.borrow();
     let mut requests = vector[];
-    let decimals = state.metadata.borrow().decimals();
+    let decimals = state.decimals;
 
     let mut i = 0;
 
@@ -438,8 +435,6 @@ fun apr_of(liquidity: &vector<ProtocolLiquidity>, witness: Option<TypeName>): Fi
 
 // === Optimal auto-rebalance (score = apr x depth) ===
 
-public struct PointKey(TypeName) has copy, drop, store;
-
 /// Records a protocol's allocation signals (learned APR + liquidity depth) on the state. Called by the
 /// protocol's adapter during approval; the `Witness` makes it unforgeable.
 public(package) fun record_point<CoinIn, SamCoin, Witness>(
@@ -447,13 +442,13 @@ public(package) fun record_point<CoinIn, SamCoin, Witness>(
     apr: Fixed18,
     depth: Fixed18,
 ) {
-    let key = PointKey(type_name::with_defining_ids<Witness>());
+    let witness = type_name::with_defining_ids<Witness>();
     let point = ptr::new_point(apr, depth);
 
-    if (df::exists(&state.id, key)) {
-        *df::borrow_mut(&mut state.id, key) = point;
+    if (state.points.contains(&witness)) {
+        *state.points.get_mut(&witness) = point;
     } else {
-        df::add(&mut state.id, key, point);
+        state.points.insert(witness, point);
     };
 }
 
@@ -475,7 +470,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let mut requests = vector[];
     if (idle == 0 || protocols.is_empty()) return requests;
 
-    let decimals = state.metadata.borrow().decimals();
+    let decimals = state.decimals;
     let (idle_buffer_bps, max_exposure_bps) = get_allocation_config(state);
 
     // Keep an idle buffer (% of vault total) so small withdrawals are served instantly without
@@ -546,9 +541,8 @@ fun point_of<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
     witness: TypeName,
 ): (Fixed18, Fixed18) {
-    let key = PointKey(witness);
-    if (df::exists(&state.id, key)) {
-        let point: &ProtocolPoint = df::borrow(&state.id, key);
+    if (state.points.contains(&witness)) {
+        let point = state.points.get(&witness);
         (point.point_apr(), point.point_depth())
     } else {
         (fixed18::zero(), fixed18::zero())
@@ -574,35 +568,86 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
     state.balance.join(request.consume_idle());
 }
 
+/// Fold harvested or vested `CoinIn` into the vault: lift the exchange rate, join the balance, and update
+/// the liquidity accounting. `fee` is the protocol fee already taken from the source; it is only reported
+/// in the event. With no shares outstanding, lifting the rate would let the next depositor capture the
+/// earnings 1:1 for free, so they are routed to the protocol fee balance instead.
+fun fold_earnings<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    earnings: Balance<CoinIn>,
+    fee: u64,
+) {
+    let value = earnings.value();
+    if (state.exchange_rate.sam() == 0) {
+        state.fees.add_protocol(earnings);
+        events::earnings<CoinIn>(fee + value, 0);
+        return
+    };
+
+    state.exchange_rate.add_earnings(value);
+    state.balance.join(earnings);
+    state.total_coin_in = state.total_coin_in + value;
+    state.available_liquidity =
+        state.available_liquidity.add(fixed18::u64_to_fixed18(value, state.decimals));
+    events::earnings<CoinIn>(fee, value);
+}
+
 public(package) fun consume_protocol_earnings<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     ptr: ProtocolRequest<CoinIn>,
 ): vector<ProtocolLiquidity> {
-    let (mut earnings, approvals) = state
-        .registry
-        .borrow_mut()
-        .consume(
-            ptr,
-        );
+    let (mut earnings, approvals) = state.registry.borrow_mut().consume(ptr);
 
-    let mut earnings_value = earnings.value();
-    let earnings_fee = state.fee_config.protocol().calc_up(earnings_value);
+    let earnings_fee = state.fee_config.protocol().calc_up(earnings.value());
     state.fees.add_protocol(earnings.split(earnings_fee));
-    earnings_value = earnings_value - earnings_fee;
-    state.exchange_rate.add_earnings(earnings_value);
-
-    state.balance.join(earnings);
-
-    state.total_coin_in = state.total_coin_in + earnings_value;
-
-    state.available_liquidity =
-        state
-            .available_liquidity
-            .add(fixed18::u64_to_fixed18(earnings_value, state.metadata.borrow().decimals()));
-
-    events::earnings<CoinIn>(earnings_fee, earnings_value);
+    state.fold_earnings(earnings, earnings_fee);
 
     approvals
+}
+
+/// Fund the incentive stream so its full reserve vests linearly over `duration_ms` from now. Vests any
+/// amount already pending on an existing stream first, then restarts the schedule over `duration_ms` with
+/// the combined leftover and new funds. `incentive` is the coin to vest; `duration_ms = 0` vests at once.
+public(package) fun add_incentive<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    incentive: Balance<CoinIn>,
+    duration_ms: u64,
+    clock: &Clock,
+) {
+    assert!(incentive.value() > 0, errors::zero_coin_value!());
+    accrue_incentive(state, clock);
+
+    state.incentive.reserve.join(incentive);
+    state.incentive.total = state.incentive.reserve.value();
+    state.incentive.released = 0;
+    state.incentive.start_ms = clock.timestamp_ms();
+    state.incentive.end_ms = clock.timestamp_ms() + duration_ms;
+}
+
+/// Fold the amount of the incentive stream that has vested since the last call into the vault's earnings.
+/// Takes no protocol fee. Idempotent: vesting nothing is a no-op.
+public(package) fun accrue_incentive<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    clock: &Clock,
+) {
+    let now = clock.timestamp_ms();
+    let total = state.incentive.total;
+    let released = state.incentive.released;
+    let start = state.incentive.start_ms;
+    let end = state.incentive.end_ms;
+
+    let target = if (now >= end) {
+        total
+    } else if (now <= start) {
+        0
+    } else {
+        ((total as u128) * ((now - start) as u128) / ((end - start) as u128)) as u64
+    };
+    if (target <= released) return;
+
+    state.incentive.released = target;
+    let drip = state.incentive.reserve.split(target - released);
+    state.fold_earnings(drip, 0);
 }
 
 public(package) fun consume_withdraw<CoinIn, SamCoin>(
@@ -640,6 +685,18 @@ public(package) fun approve_protocol_request<Witness: drop, CoinIn, SamCoin>(
 }
 
 // === View Functions ===
+
+/// The `CoinIn` decimals, cached at vault creation.
+public(package) fun decimals<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u8 {
+    state.decimals
+}
+
+/// The configured `(idle_buffer_bps, max_exposure_bps)` allocation parameters.
+public(package) fun get_allocation_config<CoinIn, SamCoin>(
+    state: &SamStateV1<CoinIn, SamCoin>,
+): (u64, u64) {
+    (state.allocation_config.idle_buffer_bps, state.allocation_config.max_exposure_bps)
+}
 
 public(package) fun paused<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): bool {
     state.paused
@@ -682,6 +739,18 @@ public(package) fun fee_config<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCo
 }
 
 // === Setter Functions ===
+
+/// Set the allocation parameters. `idle_buffer_bps` is the fraction of the vault kept liquid for instant
+/// withdrawals; `max_exposure_bps` is the cap on how much of a single rebalance may go to one protocol.
+/// Both are in basis points and must not exceed 10_000.
+public(package) fun set_allocation_config<CoinIn, SamCoin>(
+    state: &mut SamStateV1<CoinIn, SamCoin>,
+    idle_buffer_bps: u64,
+    max_exposure_bps: u64,
+) {
+    assert!(idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000, errors::invalid_allocation_config!());
+    state.allocation_config = AllocationConfig { idle_buffer_bps, max_exposure_bps };
+}
 
 public(package) fun set_paused<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,

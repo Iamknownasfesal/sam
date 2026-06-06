@@ -1463,6 +1463,67 @@ fun test_state_updates_after_multiple_operations() {
     dapp.end_with_adapters();
 }
 
+#[test]
+fun test_incentive_vests_linearly() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // One depositor holds all shares.
+        let sam = state.deposit(coin::mint_for_testing<BTC>(1_000_000, scenario.ctx()), scenario.ctx());
+        assert_eq!(state.exchange_rate().coin_in(), 1_000_000);
+        assert_eq!(state.exchange_rate().sam(), 1_000_000);
+
+        let mut clock = sui::clock::create_for_testing(scenario.ctx());
+        // Fund 1_000_000 vesting over 1000ms. Nothing has vested at start.
+        state.add_incentive(balance::create_for_testing<BTC>(1_000_000), 1000, &clock);
+        state.accrue_incentive(&clock);
+        assert_eq!(state.exchange_rate().coin_in(), 1_000_000);
+
+        // Halfway: half vests into the rate, no new shares minted.
+        clock.set_for_testing(500);
+        state.accrue_incentive(&clock);
+        assert_eq!(state.exchange_rate().coin_in(), 1_500_000);
+        assert_eq!(state.exchange_rate().sam(), 1_000_000);
+
+        // Past the end: the remainder vests.
+        clock.set_for_testing(2000);
+        state.accrue_incentive(&clock);
+        assert_eq!(state.exchange_rate().coin_in(), 2_000_000);
+        assert_eq!(state.exchange_rate().sam(), 1_000_000);
+
+        sam.burn_for_testing();
+        clock.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+fun test_incentive_on_empty_vault_routes_to_fees() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _, _, scenario| {
+        // No shares outstanding. A vesting incentive must not inflate the rate (which the next depositor
+        // would capture 1:1); it is routed to the protocol fee balance instead.
+        let mut clock = sui::clock::create_for_testing(scenario.ctx());
+        state.add_incentive(balance::create_for_testing<BTC>(1_000_000), 1000, &clock);
+
+        clock.set_for_testing(2000);
+        state.accrue_incentive(&clock);
+
+        assert_eq!(state.exchange_rate().coin_in(), 0);
+        assert_eq!(state.exchange_rate().sam(), 0);
+
+        let fees = state.withdraw_all_fees();
+        assert_eq!(fees.value(), 1_000_000);
+
+        destroy(fees);
+        clock.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
 macro fun tx($dapp: &mut Dapp, $f: |&SamStateV1<BTC, SAM_BTC>, &Scenario|) {
     let dapp = $dapp;
 
