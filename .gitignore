@@ -1,5 +1,5 @@
 # --- Markdown: keep only the root README, ignore all other docs/notes ---
-*.md
+
 !/README.md
 
 # --- macOS / editors ---
