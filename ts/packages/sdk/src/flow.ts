@@ -114,16 +114,51 @@ export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, 
   }
 }
 
-/** Deploy the rebalance requests across all protocols. Each adapter consumes its own requests and passes
- * the leftover vector to the next; the Suilend markets chain one after another. */
-export function allocate(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg) {
+/** Deploy the to-side of the rebalance requests across all protocols. Each adapter consumes its own
+ * requests (deploys and incoming moves) and passes the leftover vector to the next; the final leftover is
+ * the idle-bound reclaim requests (to = None), returned for `reclaim` to settle. */
+export function allocate(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg): Arg {
   const r = refs(config, vault);
   const o = (id: string) => tx.object(id);
   let leftover = tx.moveCall({ target: `${r.SCA}::flow::allocate_scallop`, typeArguments: r.SCA_T, arguments: [o(r.state), requests, o(r.scallop), o(r.market), o(r.version), o(r.CLOCK), avs] });
   for (const m of vault.suilendMarkets) {
     leftover = tx.moveCall({ target: `${r.SUI}::flow::allocate_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [o(r.state), leftover, o(m.adapter), o(m.lendingMarket), o(r.CLOCK), avs] });
   }
-  tx.moveCall({ target: `${r.NAV}::flow::allocate`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
+  return tx.moveCall({ target: `${r.NAV}::flow::allocate`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
+}
+
+/** Fill the from-side of the rebalance requests across all protocols (withdraw_rbr), so move and reclaim
+ * requests carry their source funds before `allocate`/`reclaim` consume them. Returns the threaded vector
+ * (each adapter fills its own source requests in place and passes the rest through). */
+export function fillRebalance(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg): Arg {
+  const r = refs(config, vault);
+  const o = (id: string) => tx.object(id);
+  let reqs = tx.moveCall({ target: `${r.SCA}::flow::fill_rebalance_scallop`, typeArguments: r.SCA_T, arguments: [o(r.state), requests, o(r.scallop), o(r.market), o(r.version), o(r.CLOCK), avs] });
+  for (const m of vault.suilendMarkets) {
+    if (m.staked) {
+      reqs = tx.moveCall({ target: `${r.SUI}::flow::fill_rebalance_suilend_sui`, typeArguments: [m.poolType, r.samCoinType], arguments: [o(r.state), reqs, o(m.adapter), o(m.lendingMarket), o(r.SYS), o(r.CLOCK), avs] });
+    } else {
+      reqs = tx.moveCall({ target: `${r.SUI}::flow::fill_rebalance_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [o(r.state), reqs, o(m.adapter), o(m.lendingMarket), o(r.CLOCK), avs] });
+    }
+  }
+  if (r.staked) {
+    return tx.moveCall({ target: `${r.NAV}::flow::fill_rebalance_sui`, typeArguments: r.TCS, arguments: [o(r.state), reqs, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
+  }
+  return tx.moveCall({ target: `${r.NAV}::flow::fill_rebalance`, typeArguments: r.TCS, arguments: [o(r.state), reqs, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
+}
+
+/** Consume the idle-bound reclaim requests (to = None), crediting each back to idle. */
+export function reclaim(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg) {
+  const r = refs(config, vault);
+  tx.moveCall({ target: `${r.SAM}::state::reclaim_requests`, typeArguments: r.TCS, arguments: [tx.object(r.state), requests, avs] });
+}
+
+/** Settle a full rebalance request vector: fill every source (from-side), deploy/move every protocol-bound
+ * request (to-side), then reclaim the idle-bound leftover. Handles deploys, moves, and reclaims uniformly. */
+export function settleRebalance(tx: Transaction, config: SamConfig, vault: VaultConfig, requests: Arg, avs: Arg) {
+  const filled = fillRebalance(tx, config, vault, requests, avs);
+  const leftover = allocate(tx, config, vault, filled, avs);
+  reclaim(tx, config, vault, leftover, avs);
 }
 
 /** Fill all protocols' withdraw requests; returns the fully-filled vector to consume. */

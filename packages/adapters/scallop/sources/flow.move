@@ -47,13 +47,36 @@ public fun allocate_scallop<ScallopPool, CoinIn, SamCoin>(
     let w = scallop_adapter::witness_type<SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
-        if (*request.to_witness().borrow() == w) {
+        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
+        if (request.to_witness() == option::some(w)) {
             scallop.allocate_to_protocol(state, market, sca_version, request, clock, av, ctx);
         } else {
             leftover.push_back(request);
         };
     });
     leftover
+}
+
+/// Fill the Scallop from-side of the rebalance requests: withdraw the requested amount and settle it into
+/// each request whose source is Scallop (moves and reclaims). Passes the rest through.
+public fun fill_rebalance_scallop<ScallopPool, CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    requests: vector<RebalanceRequest<CoinIn>>,
+    scallop: &mut ScallopAdapter<ScallopPool, CoinIn, SamCoin>,
+    market: &mut Market,
+    sca_version: &Version,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    let w = scallop_adapter::witness_type<SamCoin>();
+    let mut requests = requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(w)) {
+            scallop.withdraw_rbr(state, market, sca_version, request, clock, av, ctx);
+        };
+    });
+    requests
 }
 
 /// Fill the Scallop withdraw requests; leave the rest for the next protocol.

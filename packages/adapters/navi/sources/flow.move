@@ -24,8 +24,6 @@ use sam_navi_adapter::navi_adapter::{Self, NaviAdapter};
 use sui::clock::Clock;
 use sui_system::sui_system::SuiSystemState;
 
-const EUnknownProtocol: u64 = 71;
-
 /// Approve a non-staked NAVI reserve that pays no rewards: harvest base growth, snapshot, and report.
 public fun approve_navi<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
@@ -107,8 +105,8 @@ public fun approve_navi_sui<CoinIn, SamCoin>(
     navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
-/// Deploy the NAVI share of the rebalance requests. The vector must contain only NAVI requests (the
-/// Scallop/Suilend `flow::allocate` already consumed its own); anything else aborts.
+/// Deploy the NAVI share of the rebalance requests; return the rest (other protocols' deploys/moves and
+/// idle-bound reclaims) untouched for the next leg / the terminal reclaim step.
 public fun allocate<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
     requests: vector<RebalanceRequest<CoinIn>>,
@@ -120,16 +118,68 @@ public fun allocate<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-) {
+): vector<RebalanceRequest<CoinIn>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
+    let mut leftover = vector[];
     requests.do!(|request| {
-        let witness = *request.to_witness().borrow();
-        if (witness == navi_w) {
+        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
+        if (request.to_witness() == option::some(navi_w)) {
             navi.allocate_to_protocol(state, clock, storage, pool, incentive_v2, incentive_v3, request, av, ctx);
         } else {
-            abort EUnknownProtocol
+            leftover.push_back(request);
         };
     });
+    leftover
+}
+
+/// Fill the NAVI from-side of the rebalance requests: withdraw the requested amount and settle it into
+/// each request whose source is NAVI (moves and reclaims). Passes the rest through.
+public fun fill_rebalance<CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    requests: vector<RebalanceRequest<CoinIn>>,
+    navi: &mut NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    let navi_w = navi_adapter::witness_type<SamCoin>();
+    let mut requests = requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(navi_w)) {
+            navi.withdraw_rbr(state, clock, oracle, storage, pool, incentive_v2, incentive_v3, request, av, ctx);
+        };
+    });
+    requests
+}
+
+/// Staked-SUI variant of `fill_rebalance`: withdraws through the unstake flow.
+public fun fill_rebalance_sui<CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    requests: vector<RebalanceRequest<CoinIn>>,
+    navi: &mut NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    system_state: &mut SuiSystemState,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    let navi_w = navi_adapter::witness_type<SamCoin>();
+    let mut requests = requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(navi_w)) {
+            navi.withdraw_rbr_sui(state, clock, oracle, storage, pool, incentive_v2, incentive_v3, system_state, request, av, ctx);
+        };
+    });
+    requests
 }
 
 /// Fill the NAVI withdraw requests for the staked-SUI vault, returning the (now fully-filled) vector

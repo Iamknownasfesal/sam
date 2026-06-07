@@ -361,6 +361,20 @@ public fun reclaim_from_protocol<CoinIn, SamCoin>(
     self.state_mut().reclaim_from_protocol(rebalance_request)
 }
 
+/// Consume a vector of already-filled reclaim requests (to = idle), crediting each to the idle balance.
+/// The terminal step of a rebalance: after the adapters have filled the from-side and `allocate_to_protocol`
+/// has consumed every protocol-bound request, only idle-bound reclaims remain.
+public fun reclaim_requests<CoinIn, SamCoin>(
+    self: &mut SAMState<CoinIn, SamCoin>,
+    rebalance_requests: vector<RebalanceRequest<CoinIn>>,
+    av: &AllowedVersions,
+    _: &mut TxContext,
+) {
+    av.assert_pkg_version();
+    let state = self.state_mut();
+    rebalance_requests.destroy!(|request| state.reclaim_from_protocol(request));
+}
+
 public fun fill_rebalance_request<CoinIn, SamCoin, Witness: drop>(
     _: &mut SAMState<CoinIn, SamCoin>,
     rebalance_request: &mut RebalanceRequest<CoinIn>,

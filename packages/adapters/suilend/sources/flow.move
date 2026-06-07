@@ -122,13 +122,57 @@ public fun allocate_suilend<SuilendPool, CoinIn, SamCoin>(
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
-        if (*request.to_witness().borrow() == w) {
+        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
+        if (request.to_witness() == option::some(w)) {
             suilend.allocate_to_protocol(state, lending_market, request, clock, av, ctx);
         } else {
             leftover.push_back(request);
         };
     });
     leftover
+}
+
+/// Fill one non-staked Suilend market's rebalance requests on the from-side: withdraw the requested amount
+/// and settle it into each request whose source is this market (moves and reclaims). Passes the rest
+/// through unchanged.
+public fun fill_rebalance_suilend<SuilendPool, CoinIn, SamCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    requests: vector<RebalanceRequest<CoinIn>>,
+    suilend: &mut SuilendAdapter<SuilendPool, CoinIn, SamCoin>,
+    lending_market: &mut LendingMarket<SuilendPool>,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<CoinIn>> {
+    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
+    let mut requests = requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(w)) {
+            suilend.withdraw_rbr(state, lending_market, request, clock, option::none(), av, ctx);
+        };
+    });
+    requests
+}
+
+/// Staked-SUI variant of `fill_rebalance_suilend`: withdraws through the unstake flow.
+public fun fill_rebalance_suilend_sui<SuilendPool, SamCoin>(
+    state: &mut SAMState<SUI, SamCoin>,
+    requests: vector<RebalanceRequest<SUI>>,
+    suilend: &mut SuilendAdapter<SuilendPool, SUI, SamCoin>,
+    lending_market: &mut LendingMarket<SuilendPool>,
+    system_state: &mut SuiSystemState,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+): vector<RebalanceRequest<SUI>> {
+    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
+    let mut requests = requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(w)) {
+            suilend.withdraw_rbr_sui(state, lending_market, request, clock, option::none(), system_state, av, ctx);
+        };
+    });
+    requests
 }
 
 /// Fill one non-staked Suilend market's withdraw requests; leave the rest.

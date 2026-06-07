@@ -333,7 +333,7 @@ export class SamClient {
       typeArguments: [vault.coinType, vault.samCoinType],
       arguments: [tx.object(vault.state), coinIn, ptr, tx.object(c.clock), avs],
     });
-    flow.allocate(tx, c, vault, requests!, avs);
+    flow.settleRebalance(tx, c, vault, requests!, avs);
     return sam!;
   }
 
@@ -344,7 +344,7 @@ export class SamClient {
     const avs = flow.allowedVersions(tx, c);
     const ptr = flow.newRequest(tx, c, vault, avs);
     flow.approve(tx, c, vault, ptr, avs);
-    const [balance, requests] = tx.moveCall({
+    const [balance, requests, reclaims] = tx.moveCall({
       target: `${c.packages.sam}::state::withdraw`,
       typeArguments: [vault.coinType, vault.samCoinType],
       arguments: [tx.object(vault.state), samCoin, ptr, tx.object(c.clock), avs],
@@ -355,6 +355,8 @@ export class SamClient {
       typeArguments: [vault.coinType, vault.samCoinType],
       arguments: [tx.object(vault.state), filled, avs],
     });
+    // Settle the buffer-refill reclaims (source -> idle) the withdraw planned (all to = None).
+    flow.settleRebalance(tx, c, vault, reclaims!, avs);
     const fromBalance = tx.moveCall({
       target: '0x2::coin::from_balance',
       typeArguments: [vault.coinType],
@@ -376,7 +378,7 @@ export class SamClient {
       typeArguments: [vault.coinType, vault.samCoinType],
       arguments: [tx.object(vault.state), ptr, avs],
     });
-    flow.allocate(tx, c, vault, requests, avs);
+    flow.settleRebalance(tx, c, vault, requests, avs);
   }
 
   /**
