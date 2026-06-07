@@ -17,13 +17,12 @@ export default defineConfig({
       description: 'How SAM works: shares, yields, rebalancing, and withdrawals.',
       logo: { src: './src/assets/logo.png', alt: 'SAM', replacesTitle: true },
       favicon: '/favicon.svg',
-      // Dark-only, matching the app. Hide the theme toggle and force the dark theme before paint.
-      components: { ThemeSelect: './src/components/ThemeSelect.astro' },
       head: [
+        // Default to the light theme (GitBook-style) unless the visitor has already chosen one.
         {
           tag: 'script',
           content:
-            "try{localStorage.setItem('starlight-theme','dark')}catch(e){};document.documentElement.dataset.theme='dark';",
+            "try{if(!localStorage.getItem('starlight-theme')){localStorage.setItem('starlight-theme','light')}document.documentElement.dataset.theme=localStorage.getItem('starlight-theme')}catch(e){document.documentElement.dataset.theme='light'}",
         },
         // Static social-card image (1500x500). Starlight already emits og/twitter title + description.
         { tag: 'meta', attrs: { property: 'og:image', content: 'https://docs.usesam.xyz/og.png' } },
@@ -37,7 +36,7 @@ export default defineConfig({
         'katex/dist/katex.min.css',
         './src/styles/custom.css',
       ],
-      expressiveCode: { themes: ['github-dark-default', 'github-light-default'] },
+      expressiveCode: { themes: ['github-light-default', 'github-dark-default'] },
       sidebar: [
         {
           label: 'Overview',

@@ -1,322 +1,264 @@
 /* =============================================================================
-   SAM docs theme: dark, monospace, terminal-grade DeFi.
-   Geist Mono for headings/UI/code, Geist Sans for body, mint accent on near-black.
+   SAM docs theme: clean, light, documentation-first (GitBook-style).
+   Geist Sans for text and headings, Geist Mono for code, a muted SAM-green accent,
+   generous whitespace, minimal borders. A soft charcoal dark theme is included too.
    ========================================================================== */
 
-/* ---- Dark theme (default) -------------------------------------------------- */
 :root {
-  --sl-font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --sl-font: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --sl-font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
 
-  /* SAM palette */
-  --sam-bg: #080808;
-  --sam-surface: #0f0f0f;
-  --sam-surface-2: #161616;
-  --sam-border: #242424;
-  --sam-mint: #86efac;
-  --sam-mint-dim: #5ec98a;
-
-  --sl-color-accent-low: #0f2a1d;
-  --sl-color-accent: #2f9e64;
-  --sl-color-accent-high: #b6f0cd;
-
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #ececec;
-  --sl-color-gray-2: #c4c4c4;
-  --sl-color-gray-3: #8b8b8b;
-  --sl-color-gray-4: #5c5c5c;
-  --sl-color-gray-5: #2a2a2a;
-  --sl-color-gray-6: #1a1a1a;
-  --sl-color-gray-7: #141414;
-  --sl-color-black: #080808;
-
-  --sl-color-bg: var(--sam-bg);
-  --sl-color-bg-nav: color-mix(in srgb, var(--sam-bg) 72%, transparent);
-  --sl-color-bg-sidebar: #0a0a0a;
-  --sl-color-bg-inline-code: #1c1c1c;
-  --sl-color-hairline: #1c1c1c;
-  --sl-color-hairline-light: #262626;
-  --sl-color-hairline-shade: #121212;
-
-  --sl-color-text: #d7d7d7;
-  --sl-color-text-accent: var(--sam-mint);
-
-  --sl-shadow-md: 0 12px 36px -12px rgba(0, 0, 0, 0.7);
-  --sl-shadow-lg: 0 18px 50px -16px rgba(0, 0, 0, 0.8);
+  /* Comfortable reading measure, like a docs page. */
+  --sl-content-width: 48rem;
+  --sl-line-height: 1.72;
+  --sl-sidebar-width: 18.5rem;
 }
 
-/* ---- Light theme (clean paper) -------------------------------------------- */
+/* ---- Light theme (default) ------------------------------------------------ */
 :root[data-theme='light'] {
-  --sl-color-accent-low: #d7f5e3;
-  --sl-color-accent: #128a55;
-  --sl-color-accent-high: #0b3a26;
+  --sam-accent: #0e9a5f;
+  --sam-accent-strong: #0b7d4d;
+  --sam-accent-tint: #eaf7f0;
 
-  --sl-color-white: #0a0a0a;
-  --sl-color-gray-1: #1e1e1e;
-  --sl-color-gray-2: #3a3a3a;
-  --sl-color-gray-3: #5e5e5e;
-  --sl-color-gray-4: #8a8a8a;
-  --sl-color-gray-5: #d8d8d8;
-  --sl-color-gray-6: #ececec;
-  --sl-color-gray-7: #f4f4f4;
+  --sl-color-accent-low: var(--sam-accent-tint);
+  --sl-color-accent: var(--sam-accent);
+  --sl-color-accent-high: var(--sam-accent-strong);
+
+  --sl-color-white: #1a1d21;
+  --sl-color-gray-1: #2b2f36;
+  --sl-color-gray-2: #3d434c;
+  --sl-color-gray-3: #6b7280;
+  --sl-color-gray-4: #9aa1ab;
+  --sl-color-gray-5: #e6e8eb;
+  --sl-color-gray-6: #f1f2f4;
+  --sl-color-gray-7: #f7f8fa;
   --sl-color-black: #ffffff;
 
-  --sl-color-bg: #fbfbfa;
-  --sl-color-bg-nav: color-mix(in srgb, #fbfbfa 72%, transparent);
-  --sl-color-bg-sidebar: #f4f4f3;
-  --sl-color-bg-inline-code: #ececeb;
-  --sl-color-hairline: #e6e6e4;
-  --sl-color-hairline-light: #ededeb;
-  --sl-color-hairline-shade: #efefed;
+  --sl-color-text: #3d434c;
+  --sl-color-text-accent: var(--sam-accent-strong);
 
-  --sl-color-text: #2a2a2a;
-  --sl-color-text-accent: #0f7a4b;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: rgba(255, 255, 255, 0.85);
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-bg-inline-code: #f1f2f4;
+  --sl-color-hairline: #ebedf0;
+  --sl-color-hairline-light: #f0f1f3;
+  --sl-color-hairline-shade: #f4f5f7;
+
+  --sl-color-text-invert: #ffffff;
+  --sl-shadow-md: 0 4px 16px -6px rgba(20, 28, 40, 0.12);
 }
 
-/* ---- Atmosphere: a single soft mint glow behind the page top -------------- */
-body {
-  background-image: radial-gradient(
-    60rem 40rem at 50% -18rem,
-    color-mix(in srgb, var(--sam-mint) 9%, transparent),
-    transparent 70%
-  );
-  background-attachment: fixed;
-  background-repeat: no-repeat;
-}
-:root[data-theme='light'] body {
-  background-image: radial-gradient(
-    60rem 40rem at 50% -20rem,
-    color-mix(in srgb, var(--sl-color-accent) 12%, transparent),
-    transparent 70%
-  );
+/* ---- Dark theme (soft charcoal, not pure black) --------------------------- */
+:root[data-theme='dark'] {
+  --sam-accent: #43d391;
+  --sam-accent-strong: #6fe0ab;
+  --sam-accent-tint: #14241c;
+
+  --sl-color-accent-low: var(--sam-accent-tint);
+  --sl-color-accent: #1f7a4d;
+  --sl-color-accent-high: var(--sam-accent-strong);
+
+  --sl-color-white: #f2f4f6;
+  --sl-color-gray-1: #e3e6ea;
+  --sl-color-gray-2: #c2c7ce;
+  --sl-color-gray-3: #9aa1ab;
+  --sl-color-gray-4: #6b7280;
+  --sl-color-gray-5: #343a42;
+  --sl-color-gray-6: #232830;
+  --sl-color-gray-7: #1b1f26;
+  --sl-color-black: #16181d;
+
+  --sl-color-text: #c2c7ce;
+  --sl-color-text-accent: var(--sam-accent-strong);
+
+  --sl-color-bg: #16181d;
+  --sl-color-bg-nav: rgba(22, 24, 29, 0.85);
+  --sl-color-bg-sidebar: #1a1d22;
+  --sl-color-bg-inline-code: #232830;
+  --sl-color-hairline: #2a2f37;
+  --sl-color-hairline-light: #2f343d;
+  --sl-color-hairline-shade: #20242b;
+
+  --sl-shadow-md: 0 8px 28px -10px rgba(0, 0, 0, 0.6);
 }
 
 ::selection {
-  background: var(--sam-mint);
-  color: #080808;
+  background: color-mix(in srgb, var(--sam-accent) 28%, transparent);
 }
 
-/* Slim, on-brand scrollbar */
+/* Quiet, thin scrollbar */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--sl-color-gray-5) transparent;
 }
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--sl-color-gray-5);
-  border-radius: 9px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--sam-mint-dim);
+  border-radius: 10px;
+  border: 3px solid var(--sl-color-bg);
 }
 
-/* ---- Chrome: header, sidebar ---------------------------------------------- */
+/* ---- Header --------------------------------------------------------------- */
 .header {
   border-bottom: 1px solid var(--sl-color-hairline);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(10px);
+}
+site-search button,
+.site-search button {
+  border-radius: 0.6rem;
 }
 
-.site-title {
-  font-family: var(--sl-font-mono);
-  letter-spacing: -0.03em;
-  font-weight: 600;
+/* ---- Sidebar: airy, subtle tinted active pill ----------------------------- */
+#starlight__sidebar {
+  border-inline-end: 1px solid var(--sl-color-hairline);
 }
-
-/* Sidebar links: quiet by default, mint + rail when current */
 .sidebar-content a {
-  font-family: var(--sl-font-mono);
-  font-size: var(--sl-text-sm);
-  letter-spacing: -0.01em;
-  border-radius: 0.4rem;
-  transition: color 0.18s ease, background 0.18s ease;
+  font-size: 0.875rem;
+  border-radius: 0.45rem;
+  padding-block: 0.34rem;
+  color: var(--sl-color-gray-2);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.sidebar-content a:hover {
+  background: var(--sl-color-gray-7);
+  color: var(--sl-color-white);
 }
 .sidebar-content a[aria-current='page'],
 .sidebar-content a[aria-current='page']:hover {
-  color: #080808;
-  background: var(--sam-mint);
+  color: var(--sl-color-text-accent);
+  background: var(--sl-color-accent-low);
   font-weight: 600;
 }
-:root[data-theme='light'] .sidebar-content a[aria-current='page'] {
-  color: #08130d;
-}
-.sidebar-content summary .group-label span {
-  font-family: var(--sl-font-mono);
+.sidebar-content .group-label span {
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: 0.68rem;
-  color: var(--sl-color-gray-3);
+  letter-spacing: 0.07em;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--sl-color-gray-4);
 }
 
-/* ---- Headings: monospace, tight, with a mint marker on h2 ----------------- */
-.sl-markdown-content h1,
-.sl-markdown-content h2,
-.sl-markdown-content h3,
-.sl-markdown-content h4 {
-  font-family: var(--sl-font-mono);
-  letter-spacing: -0.025em;
-  font-weight: 600;
+/* ---- Content: clean, generous --------------------------------------------- */
+.sl-markdown-content {
+  font-size: 1rem;
+  line-height: var(--sl-line-height);
 }
+.content-panel h1,
 .sl-markdown-content h1 {
-  background: linear-gradient(180deg, var(--sl-color-white), color-mix(in srgb, var(--sl-color-white) 70%, var(--sam-mint)));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  font-size: 2.1rem;
 }
 .sl-markdown-content h2 {
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  font-size: 1.4rem;
   margin-top: 2.6rem;
-  padding-top: 1.4rem;
-  border-top: 1px solid var(--sl-color-hairline);
 }
-.sl-markdown-content h2::before {
-  content: '';
-  display: inline-block;
-  width: 0.55rem;
-  height: 0.55rem;
-  margin-right: 0.6rem;
-  border-radius: 2px;
-  background: var(--sam-mint);
-  transform: rotate(45deg) translateY(-0.12rem);
+.sl-markdown-content h3 {
+  font-weight: 620;
+  font-size: 1.12rem;
+  margin-top: 1.8rem;
 }
-
-/* ---- Body, links, rules ---------------------------------------------------- */
-.sl-markdown-content {
-  line-height: 1.7;
-}
-.sl-markdown-content a:not(:where(.not-content *)) {
-  color: var(--sl-color-text-accent);
-  text-underline-offset: 0.2em;
-  text-decoration-thickness: 1px;
-  text-decoration-color: color-mix(in srgb, var(--sl-color-text-accent) 45%, transparent);
-}
-.sl-markdown-content a:hover {
-  text-decoration-color: currentColor;
+.sl-markdown-content :is(h1, h2, h3, h4) {
+  color: var(--sl-color-white);
 }
 .sl-markdown-content strong {
   color: var(--sl-color-white);
-  font-weight: 600;
-}
-.sl-markdown-content hr {
-  border-color: var(--sl-color-hairline);
+  font-weight: 620;
 }
 
-/* Inline code: mono chip with hairline */
+/* Links: brand accent, underline on hover (GitBook-style) */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--sl-color-text-accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* Inline code: soft chip */
 .sl-markdown-content :not(pre) > code {
   font-family: var(--sl-font-mono);
-  font-size: 0.86em;
-  border: 1px solid var(--sl-color-hairline-light);
-  border-radius: 0.4rem;
-  padding: 0.12em 0.38em;
+  font-size: 0.84em;
+  background: var(--sl-color-bg-inline-code);
+  border-radius: 0.35rem;
+  padding: 0.1em 0.36em;
   color: var(--sl-color-gray-1);
+  border: none;
 }
 
-/* Code blocks: lift off the page */
+/* Code blocks: soft frame */
 .expressive-code .frame {
-  border-radius: 0.7rem;
-  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 0.6rem;
+  border: 1px solid var(--sl-color-hairline);
   box-shadow: var(--sl-shadow-md);
 }
 
-/* Tables: tidy hairlines, mono header */
+/* Tables: clean, light header */
 .sl-markdown-content table {
   border: 1px solid var(--sl-color-hairline);
-  border-radius: 0.6rem;
+  border-radius: 0.5rem;
   border-collapse: separate;
   border-spacing: 0;
   overflow: hidden;
+  font-size: 0.92rem;
 }
 .sl-markdown-content th {
-  font-family: var(--sl-font-mono);
-  font-size: var(--sl-text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--sl-color-gray-2);
-  background: var(--sam-surface-2);
+  font-weight: 600;
+  color: var(--sl-color-gray-1);
+  background: var(--sl-color-gray-7);
 }
-.sl-markdown-content th,
-.sl-markdown-content td {
+.sl-markdown-content :is(th, td) {
   border-bottom: 1px solid var(--sl-color-hairline);
-  border-inline-start: none;
-  border-inline-end: none;
+  border-inline: none;
+  padding: 0.6rem 0.9rem;
 }
 .sl-markdown-content tr:last-child td {
   border-bottom: none;
 }
 
-/* Blockquotes: mint rail */
+/* Blockquotes */
 .sl-markdown-content blockquote {
-  border-inline-start: 2px solid var(--sam-mint);
-  background: color-mix(in srgb, var(--sam-mint) 5%, transparent);
-  border-radius: 0 0.5rem 0.5rem 0;
-  padding: 0.2rem 1rem;
+  border-inline-start: 3px solid var(--sl-color-accent);
+  color: var(--sl-color-gray-2);
+  font-style: normal;
 }
 
-/* ---- Asides (note / tip / caution / danger) ------------------------------- */
+/* Asides: soft tinted callouts */
 .starlight-aside {
-  border-radius: 0.7rem;
-  border-inline-start-width: 2px;
-  background: var(--sam-surface);
+  border-radius: 0.6rem;
+  border-inline-start-width: 3px;
+  padding: 1rem 1.15rem;
 }
 .starlight-aside--note {
-  --sl-color-asides-text-accent: var(--sam-mint);
-  --sl-color-asides-border: var(--sam-mint);
+  --sl-color-asides-text-accent: var(--sl-color-text-accent);
+  --sl-color-asides-border: var(--sl-color-accent);
+  background: var(--sl-color-accent-low);
 }
 
-/* ---- Math (KaTeX) --------------------------------------------------------- */
+/* Math (KaTeX): inherit text color, scroll wide blocks */
 .katex-display {
   margin: 1.2rem 0;
-  padding: 0.4rem 0.2rem;
+  padding: 0.2rem 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
-.katex { color: var(--sl-color-white); }
-:root[data-theme='light'] .katex { color: #111; }
-
-/* ---- Hero (landing splash) ------------------------------------------------ */
-.hero h1 {
-  font-family: var(--sl-font-mono);
-  letter-spacing: -0.04em;
-  background: linear-gradient(180deg, #ffffff 30%, var(--sam-mint));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.hero .tagline {
-  color: var(--sl-color-gray-2);
-  max-width: 42ch;
-}
-.hero img {
-  filter: drop-shadow(0 0 3rem color-mix(in srgb, var(--sam-mint) 35%, transparent));
-  animation: sam-float 7s ease-in-out infinite;
-}
-@keyframes sam-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-0.6rem); }
-}
-/* Primary CTA = solid mint, secondary = hairline */
-.hero .action.primary {
-  background: var(--sam-mint);
-  color: #080808;
-  border: 1px solid var(--sam-mint);
-  font-family: var(--sl-font-mono);
-  font-weight: 600;
-  transition: box-shadow 0.2s ease, transform 0.2s ease;
-}
-.hero .action.primary:hover {
-  box-shadow: 0 0 0 1px var(--sam-mint), 0 14px 40px -10px color-mix(in srgb, var(--sam-mint) 55%, transparent);
-  transform: translateY(-1px);
-}
-.hero .action.minimal {
-  font-family: var(--sl-font-mono);
-  border: 1px solid var(--sl-color-hairline-light);
-}
-.hero .action.minimal:hover {
-  border-color: var(--sam-mint);
+.katex {
   color: var(--sl-color-white);
+  font-size: 1.05em;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hero img { animation: none; }
+/* Right-hand "On this page" TOC */
+starlight-toc a {
+  font-size: 0.82rem;
+}
+starlight-toc a[aria-current='true'] {
+  color: var(--sl-color-text-accent);
+  font-weight: 600;
 }

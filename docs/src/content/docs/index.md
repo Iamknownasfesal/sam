@@ -1,35 +1,16 @@
 ---
-title: SAM Documentation
+title: Introduction
 description: What SAM is, how it prices your shares, and how it earns.
-template: splash
-hero:
-  title: Smarter liquidity, higher returns
-  tagline: >-
-    An autonomous yield vault on Sui. Deposit SUI or USDC, hold one token, and SAM routes your
-    liquidity to the best on-chain yield. Always rebalanced, always liquid.
-  image:
-    alt: SAM
-    file: ../../assets/clover.svg
-  actions:
-    - text: Open the app
-      link: https://usesam.xyz
-      icon: external
-      variant: primary
-    - text: How it works
-      link: /how-it-works/
-      icon: right-arrow
-      variant: minimal
 ---
 
-## What SAM is
+SAM is a yield vault for Sui. You deposit **SUI** or **USDC** and receive a yield-bearing share
+token, **`samSUI`** or **`samUSDC`**. Behind that token, SAM spreads your deposit across several
+money markets (Scallop, Suilend, NAVI) and continuously moves liquidity toward the best yield. The
+share price only ever rises as the vault earns; you can redeem any time for principal plus accrued
+yield.
 
-You deposit **SUI** or **USDC** and receive a yield-bearing share token, **`samSUI`** or
-**`samUSDC`**. Behind that token, SAM spreads your deposit across several money markets
-(Scallop, Suilend, NAVI) and continuously moves liquidity toward the best yield. The share price
-only ever rises as the vault earns; you can redeem any time for principal plus accrued yield.
-
-These docs explain, in plain terms and with the exact formulas, what SAM does with your deposit
-and how the numbers work: how shares are priced, what fees you pay, how each protocol's yield is
+These docs explain, in plain terms and with the exact formulas, what SAM does with your deposit and
+how the numbers work: how shares are priced, what fees you pay, how each protocol's yield is
 measured on-chain, how funds are allocated, and how withdrawals are served.
 
 ## Mental model in one paragraph
