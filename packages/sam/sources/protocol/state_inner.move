@@ -485,7 +485,13 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let idle_left_init = if (idle > buffer) idle - buffer else 0;
     let use_even = total_apr.is_zero();
     let pool_fixed18 = fixed18::u64_to_fixed18(pool, decimals);
-    let max_per = (((pool as u128) * (max_exposure_bps as u128)) / 10_000) as u64;
+    // The diversification cap only makes sense with more than one protocol; with a single registered
+    // protocol it would otherwise strand (1 - max_exposure) of the pool as idle forever.
+    let max_per = if (n <= 1) {
+        pool
+    } else {
+        (((pool as u128) * (max_exposure_bps as u128)) / 10_000) as u64
+    };
 
     // Target per protocol (APR-weighted, capped) and remaining releasable supply of over-target ones.
     let mut target = vector[];

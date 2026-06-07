@@ -17,6 +17,10 @@ const FIXED18_BASE: u256 = 1_000_000_000_000_000_000;
 const MIN_ELAPSED_MS: u64 = 3_600_000;
 const RATIO_MIN_ELAPSED_MS: u64 = 180_000;
 
+/// Cap on a learned reward APR (Fixed18): 500%. A lumpy harvest annualized over a short window can spike
+/// arbitrarily high; clamping keeps a transient spike from dominating the routing weight.
+const MAX_REWARD_APR: u256 = 5_000_000_000_000_000_000;
+
 public struct SyncKey() has copy, drop, store;
 public struct RatioKey() has copy, drop, store;
 
@@ -122,5 +126,7 @@ public fun accrue_reward(
     let computed = realized(0, principal, principal + flow, last_ms, now_ms);
     if (computed == 0) return (prev_apr, flow, last_ms); // not enough time yet; keep accumulating
 
-    (computed, 0, now_ms)
+    // Clamp so a one-off buffer flush over a short window can't spike the routing weight.
+    let capped = if (computed > MAX_REWARD_APR) MAX_REWARD_APR else computed;
+    (capped, 0, now_ms)
 }

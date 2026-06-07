@@ -4,6 +4,12 @@
 module sam::fee_config;
 
 use interest_bps::bps::{Self, BPS};
+use sam::sam_errors as errors;
+
+// === Constants ===
+
+/// Hard cap on every configurable fee (deposit / withdraw / protocol): 30%.
+const MAX_FEE_BPS: u64 = 3_000;
 
 // === Structs ===
 
@@ -38,13 +44,16 @@ public(package) fun new(): FeeConfig {
 }
 
 public(package) fun set_deposit(self: &mut FeeConfig, deposit: u64) {
+    assert!(deposit <= MAX_FEE_BPS, errors::fee_exceeds_maximum!());
     self.deposit = bps::new(deposit);
 }
 
 public(package) fun set_withdraw(self: &mut FeeConfig, withdraw: u64) {
+    assert!(withdraw <= MAX_FEE_BPS, errors::fee_exceeds_maximum!());
     self.withdraw = bps::new(withdraw);
 }
 
 public(package) fun set_protocol(self: &mut FeeConfig, protocol: u64) {
+    assert!(protocol <= MAX_FEE_BPS, errors::fee_exceeds_maximum!());
     self.protocol = bps::new(protocol);
 }

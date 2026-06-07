@@ -122,3 +122,10 @@ public(package) macro fun invalid_allocation_config(): u64 {
 public(package) macro fun zero_shares_minted(): u64 {
     17
 }
+
+#[test_only]
+const EFeeExceedsMaximum: u64 = 18;
+
+public(package) macro fun fee_exceeds_maximum(): u64 {
+    18
+}
