@@ -1,0 +1,18 @@
+/* SAM brand accent for the Starlight theme. */
+:root {
+  --sl-color-accent-low: #11362a;
+  --sl-color-accent: #2fbf8f;
+  --sl-color-accent-high: #b6f0d8;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #cdeede;
+  --sl-color-accent: #1f9e74;
+  --sl-color-accent-high: #0c3a2b;
+}
+
+/* Give block equations a little room to breathe. */
+.katex-display {
+  margin: 1rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}

@@ -1,4 +1,6 @@
-# Withdrawals
+---
+title: Withdrawals
+---
 
 When you redeem, SAM burns your shares at the current price and returns the underlying. The design
 goal is that the vault is **always redeemable**, you can get out any time, down to the last unit.
@@ -12,7 +14,7 @@ $$
 $$
 
 where `C` is `total_coin_in` and `S` is total shares. This is your pro-rata slice of the pool. The
-[withdraw fee](math/fees.md) (`0.01%`) is then taken from it.
+[withdraw fee](/math/fees/) (`0.01%`) is then taken from it.
 
 ## Where the money comes from
 
@@ -23,7 +25,7 @@ SAM serves your redemption in two layers:
 2. **Protocols for the rest.** If your withdrawal is larger than idle, the remainder is pulled from
    the lending protocols.
 
-Because a slice of the vault is always kept liquid (the [idle buffer](math/rebalancing.md), default
+Because a slice of the vault is always kept liquid (the [idle buffer](/math/rebalancing/), default
 `5%`), small and medium withdrawals are served entirely from idle.
 
 ## How the protocol portion is split
@@ -56,9 +58,9 @@ Two safeguards make full redemption robust:
 * **Redemption never over-pays.** You can only ever receive the value of the shares you burned,
   capped by real available liquidity. There is no path to withdraw more than your shares are worth.
 
-{% hint style="warning" %}
+:::caution
 A withdrawal can be limited by **protocol liquidity**: if the underlying lending markets have lent
 out most of their cash, the portion of your redemption sourced from them is bounded by what they
 can free at that moment. The idle buffer exists precisely to keep everyday withdrawals instant
 regardless.
-{% endhint %}
+:::

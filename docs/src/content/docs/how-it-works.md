@@ -1,4 +1,6 @@
-# How it works
+---
+title: How it works
+---
 
 A SAM vault turns a deposit into a share token whose value grows as the underlying pool earns.
 Here is the full lifecycle, end to end.
@@ -12,14 +14,14 @@ You send `SUI` (or `USDC`) to the vault. SAM:
 3. mints you shares at the current share price.
 
 If you are the very first depositor, you get shares 1:1 with your deposit. Otherwise you get a
-proportional slice of the pool. See [Shares and the exchange rate](math/exchange-rate.md).
+proportional slice of the pool. See [Shares and the exchange rate](/math/exchange-rate/).
 
 ## 2. Deploy → put the money to work
 
 A deposit lands as **idle** liquidity. In the same transaction (or on the next rebalance), SAM
 deploys the surplus across the lending protocols, keeping a small **idle buffer** back for instant
 withdrawals. How much goes where is decided by each protocol's measured yield. See
-[Rebalancing](math/rebalancing.md).
+[Rebalancing](/math/rebalancing/).
 
 ## 3. Earn → the share price rises
 
@@ -27,12 +29,12 @@ Deployed funds accrue interest in the underlying protocols, and some protocols a
 reward tokens** (like sSUI, BLUE, DEEP, vSUI). SAM:
 
 * measures each protocol's realized interest on-chain (no oracle, see
-  [How yield is measured](math/apr.md)), and
+  [How yield is measured](/math/apr/)), and
 * harvests reward tokens and swaps them back into the vault's coin, compounding them in (see
-  [Reward harvesting](math/reward-harvesting.md)).
+  [Reward harvesting](/math/reward-harvesting/)).
 
 All of this increases `total_coin_in` **without minting new shares**, so the price of every share
-goes up. There may also be an [incentive stream](math/incentives.md) vesting in over time, which
+goes up. There may also be an [incentive stream](/math/incentives/) vesting in over time, which
 lifts the price the same way.
 
 ## 4. Rebalance → chase the best yield
@@ -46,14 +48,14 @@ on-chain, so no one decides the split by hand. The rebalancer:
 * moves liquidity toward those targets, refilling the idle buffer if it ran low.
 
 When a protocol starts paying more (for example after a reward harvest lifts its measured yield),
-the next rebalance routes more of the pool into it. See [Rebalancing](math/rebalancing.md).
+the next rebalance routes more of the pool into it. See [Rebalancing](/math/rebalancing/).
 
 ## 5. Withdraw → redeem any time
 
 You burn `samSUI`/`samUSDC` and receive the underlying back at the current share price, minus the
 withdraw fee (currently `0.01%`). SAM serves your redemption from the idle buffer first, then pulls
 the rest from the protocols. The vault is designed to stay fully redeemable down to the last unit.
-See [Withdrawals](math/withdrawals.md).
+See [Withdrawals](/math/withdrawals/).
 
 ## The pieces of a vault
 

@@ -1,4 +1,6 @@
-# How yield is measured
+---
+title: How yield is measured
+---
 
 To decide where to put money, SAM needs to know how much each protocol is actually earning. It
 does **not** trust an admin feed or an external oracle. Instead it measures realized yield directly
@@ -65,12 +67,12 @@ Guards:
 * A cycle that realizes no reward keeps the last learned value rather than dropping to zero, so the
   weight doesn't flicker between harvests.
 
-{% hint style="info" %}
+:::note
 This is the loop that makes SAM adaptive: a protocol pays rewards → SAM harvests and swaps them →
 the realized value lifts that protocol's measured APR → the next rebalance routes **more** of the
-pool toward it. See [Rebalancing](math/rebalancing.md) and
-[Reward harvesting](math/reward-harvesting.md).
-{% endhint %}
+pool toward it. See [Rebalancing](/math/rebalancing/) and
+[Reward harvesting](/math/reward-harvesting/).
+:::
 
 ## Why it's oracle-free and safe
 

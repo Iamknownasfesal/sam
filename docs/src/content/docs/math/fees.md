@@ -1,4 +1,6 @@
-# Fees
+---
+title: Fees
+---
 
 SAM charges three fees. Each is a simple percentage, rounded **up** to the nearest base unit (so a
 fee is never rounded away to zero on small amounts).
@@ -47,8 +49,8 @@ At `10%`, of every `100` units of yield harvested, `90` lift the share price for
 go to the protocol. You are only charged on yield that was actually earned, never on your
 principal.
 
-{% hint style="info" %}
+:::note
 The performance fee applies to **yield**, not to your deposit. If the vault earns nothing, you pay
-no performance fee. Incentive-stream rewards (see [Incentive streams](math/incentives.md)) are
+no performance fee. Incentive-stream rewards (see [Incentive streams](/math/incentives/)) are
 compounded with **no** performance fee.
-{% endhint %}
+:::

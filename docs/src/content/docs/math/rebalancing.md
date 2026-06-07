@@ -1,8 +1,10 @@
-# Rebalancing
+---
+title: Rebalancing
+---
 
 Rebalancing is how SAM moves the pool toward the best-yielding mix. It is **permissionless**:
 anyone can trigger it, and the entire allocation is computed on-chain from each protocol's
-[measured APR](math/apr.md). No one chooses the split by hand, and no single protocol can be
+[measured APR](/math/apr/). No one chooses the split by hand, and no single protocol can be
 over-filled.
 
 ## The idea
@@ -67,11 +69,11 @@ For each protocol below its target, SAM funds the shortfall in order:
 Then, if the idle buffer is below its target, SAM **reclaims** leftover over-target supply back
 into idle until the buffer is refilled.
 
-{% hint style="info" %}
+:::note
 Moves smaller than a tiny dust threshold (`MIN_DEPLOY`, `1_000` base units) are skipped. This
 avoids deposits so small they'd be rejected by the underlying protocol, and it means an
 already-balanced vault produces **no** moves, so rebalancing can't be spammed to churn funds.
-{% endhint %}
+:::
 
 ## Worked example
 

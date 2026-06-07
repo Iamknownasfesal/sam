@@ -1,4 +1,6 @@
-# Shares and the exchange rate
+---
+title: Shares and the exchange rate
+---
 
 The vault keeps two running totals:
 
@@ -28,10 +30,10 @@ $$
 The share count is **rounded down**. Any sub-share remainder stays in the pool (it benefits all
 holders), never minted to you.
 
-{% hint style="warning" %}
+:::caution
 A deposit so small that it would round to **zero** shares is rejected. This protects you from
 accidentally donating a deposit to existing holders.
-{% endhint %}
+:::
 
 ## Burning on withdrawal
 

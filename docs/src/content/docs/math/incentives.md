@@ -1,4 +1,6 @@
-# Incentive streams
+---
+title: Incentive streams
+---
 
 On top of organic yield, a vault can carry an **incentive stream**: a pool of the vault's own coin
 that vests into the share price gradually over a set period. It is a way to boost returns smoothly
@@ -32,7 +34,7 @@ like organic yield.
 * **Smooth, not lumpy.** Because it vests continuously, the share price rises steadily over the
   stream's lifetime rather than spiking when funded.
 
-{% hint style="info" %}
+:::note
 You don't need to do anything to receive incentive yield, it accrues into the share price
 automatically as the vault is used. Holding `samSUI` / `samUSDC` is enough.
-{% endhint %}
+:::

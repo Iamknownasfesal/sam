@@ -1,4 +1,6 @@
-# Reward harvesting
+---
+title: Reward harvesting
+---
 
 Beyond lending interest, some reserves pay **bonus reward tokens**, for example SpringSUI (`sSUI`),
 `BLUE`, `DEEP`, or Volo (`vSUI`). On its own, a reward token sitting in another denomination does
@@ -18,9 +20,9 @@ $$
    (Liquid-staking rewards like `sSUI` are first redeemed `1:1` to `SUI`, then swapped to the
    vault coin.)
 3. **Compounds** the resulting amount into the pool as earnings, lifting the share price for every
-   holder (after the [performance fee](math/fees.md)).
+   holder (after the [performance fee](/math/fees/)).
 4. **Records** the realized value, which feeds that reserve's
-   [reward APR](math/apr.md) and therefore its allocation on the next rebalance.
+   [reward APR](/math/apr/) and therefore its allocation on the next rebalance.
 
 ## Buffering small rewards
 
@@ -40,7 +42,7 @@ Putting the pieces together, rewards create a self-reinforcing loop:
 This is what lets SAM lean into whichever venue is paying the most at any given time, without anyone
 steering it by hand.
 
-{% hint style="info" %}
+:::note
 Reward swaps execute against live Cetus pools at the moment of harvest. As with any on-chain swap,
 the amount realized depends on pool conditions at that instant.
-{% endhint %}
+:::
