@@ -9,6 +9,7 @@
 # Ports bind to 127.0.0.1 only - front them with your reverse proxy / ingress (TLS):
 #   usesam.xyz      -> 127.0.0.1:3000   (web)
 #   api.usesam.xyz  -> 127.0.0.1:3001   (api)
+#   docs.usesam.xyz -> 127.0.0.1:3002   (docs)
 services:
   api:
     build:
@@ -58,6 +59,15 @@ services:
       - '127.0.0.1:3000:3000'
     depends_on:
       - api
+    restart: unless-stopped
+
+  # Static documentation site (Astro Starlight). Standalone project at repo-root docs/.
+  docs:
+    build:
+      context: ../docs
+      dockerfile: Dockerfile
+    ports:
+      - '127.0.0.1:3002:80'
     restart: unless-stopped
 
 volumes:
