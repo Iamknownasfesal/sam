@@ -17,14 +17,27 @@ export default defineConfig({
       description: 'How SAM works: shares, yields, rebalancing, and withdrawals.',
       logo: { src: './src/assets/logo.png', alt: 'SAM', replacesTitle: true },
       favicon: '/favicon.svg',
-      // Static social-card image (1500x500). Starlight already emits og/twitter title + description.
+      // Dark-only, matching the app. Hide the theme toggle and force the dark theme before paint.
+      components: { ThemeSelect: './src/components/ThemeSelect.astro' },
       head: [
+        {
+          tag: 'script',
+          content:
+            "try{localStorage.setItem('starlight-theme','dark')}catch(e){};document.documentElement.dataset.theme='dark';",
+        },
+        // Static social-card image (1500x500). Starlight already emits og/twitter title + description.
         { tag: 'meta', attrs: { property: 'og:image', content: 'https://docs.usesam.xyz/og.png' } },
         { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://docs.usesam.xyz/og.png' } },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
       ],
-      // KaTeX stylesheet is bundled (no CDN), so math renders offline.
-      customCss: ['katex/dist/katex.min.css', './src/styles/custom.css'],
+      // Self-hosted fonts + KaTeX stylesheet are bundled (no CDN), so it all renders offline.
+      customCss: [
+        '@fontsource-variable/geist',
+        '@fontsource-variable/geist-mono',
+        'katex/dist/katex.min.css',
+        './src/styles/custom.css',
+      ],
+      expressiveCode: { themes: ['github-dark-default', 'github-light-default'] },
       sidebar: [
         {
           label: 'Overview',
