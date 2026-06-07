@@ -189,6 +189,193 @@ fun test_rebalance() {
     dapp.end_with_adapters();
 }
 
+// Deposit, deploy `a`/`b` into protocols A/B, then approve both with the given APRs and run
+// `rebalance_optimal`. Returns the request vector for inspection (caller must settle/destroy them).
+macro fun deployed_then_optimal(
+    $state: &mut SamStateV1<BTC, SAM_BTC>,
+    $a_adapter: &mut ProtocolAAdapter,
+    $b_adapter: &mut ProtocolBAdapter,
+    $scenario: &mut Scenario,
+    $deposit: u64,
+    $a: u64,
+    $b: u64,
+    $apr_a: Fixed18,
+    $apr_b: Fixed18,
+): vector<sam::rbr::RebalanceRequest<BTC>> {
+    let state = $state;
+    let a_adapter = $a_adapter;
+    let b_adapter = $b_adapter;
+    let scenario = $scenario;
+
+    let sam_coin = state.deposit(coin::mint_for_testing($deposit, scenario.ctx()), scenario.ctx());
+    sam_coin.burn_for_testing();
+
+    // Deploy the initial positions into A and B from idle.
+    if ($a + $b > 0) {
+        let from = vector[option::none(), option::none()];
+        let to = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut deploy = state.rebalance(from, to, vector[$a, $b], scenario.ctx());
+        let bal_b = state.allocate_to_protocol(deploy.pop_back(), ProtocolB {});
+        let bal_a = state.allocate_to_protocol(deploy.pop_back(), ProtocolA {});
+        a_adapter.available = a_adapter.available.add(fixed18::u64_to_fixed18($a, 9));
+        b_adapter.available = b_adapter.available.add(fixed18::u64_to_fixed18($b, 9));
+        a_adapter.balance.join(bal_a);
+        b_adapter.balance.join(bal_b);
+        deploy.destroy_empty();
+    };
+
+    // Approve both protocols with the test APRs and their current deployed amounts.
+    let mut ptr = ptr::request<BTC>();
+    let registry = state.mut_registry();
+    registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, $apr_a, balance::zero());
+    registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, $apr_b, balance::zero());
+    let liquidity = state.consume_protocol_earnings(ptr);
+    state.rebalance_optimal(&liquidity, scenario.ctx())
+}
+
+#[test]
+// No funds deployed yet: rebalance_optimal deploys idle from None into both protocols, weighted by APR
+// (the higher-APR protocol gets the larger share), keeping the 5% idle buffer.
+fun test_rebalance_optimal_deploys_idle_by_apr() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 0, 0,
+            fixed18::u64_to_fixed18(3, 0), // A apr 3
+            fixed18::u64_to_fixed18(1, 0), // B apr 1
+        );
+
+        assert_eq!(requests.length(), 2);
+        // Pushed in protocol order: A first (higher apr), then B.
+        let mut req_b = requests.pop_back();
+        let mut req_a = requests.pop_back();
+        requests.destroy_empty();
+
+        assert_eq!(req_a.from_witness().is_none(), true);
+        assert_eq!(*req_a.to_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
+        assert_eq!(req_b.from_witness().is_none(), true);
+        assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
+
+        // A (apr 3) has the larger share but is capped at max_exposure (70% of the 950M pool = 665M);
+        // B takes its 1/4 weight (~237.5M). The rest stays idle because of the cap.
+        let amt_a = req_a.amount();
+        let amt_b = req_b.amount();
+        assert_eq!(amt_a, 665_000_000); // capped
+        assert_eq!(amt_b > 237_000_000 && amt_b <= 238_000_000, true);
+        assert_eq!(amt_a + amt_b <= 950_000_000, true);
+
+        let bal_a = state.allocate_to_protocol(req_a, ProtocolA {});
+        let bal_b = state.allocate_to_protocol(req_b, ProtocolB {});
+        bal_a.destroy_for_testing();
+        bal_b.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// Funds are deployed evenly but B now has the higher APR: rebalance_optimal moves liquidity directly
+// from A (over target) into B (under target) with a source->sink request, no idle round-trip.
+fun test_rebalance_optimal_moves_to_higher_apr() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 400_000_000, 400_000_000,
+            fixed18::u64_to_fixed18(1, 0), // A apr 1 (low -> over target)
+            fixed18::u64_to_fixed18(3, 0), // B apr 3 (high -> under target)
+        );
+
+        // Every request targets B (the under-target sink); at least one is a direct A->B move.
+        let mut saw_move = false;
+        let mut saw_deploy = false;
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            assert_eq!(*req.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
+            if (req.from_witness().is_some()) {
+                assert_eq!(*req.from_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
+                saw_move = true;
+                // Fill from A then deposit into B.
+                let amt = req.amount();
+                req.fill(a_adapter.balance.split(amt), ProtocolA {});
+            } else {
+                saw_deploy = true;
+            };
+            let bal = state.allocate_to_protocol(req, ProtocolB {});
+            b_adapter.balance.join(bal);
+        };
+        requests.destroy_empty();
+
+        assert_eq!(saw_move, true);
+        assert_eq!(saw_deploy, true);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// Idle has been drained below the buffer: rebalance_optimal reclaims from a protocol back into idle
+// (a source->None request) to refill it.
+fun test_rebalance_optimal_refills_buffer() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        // Deploy almost everything so idle (1e9 - 990M = 10M) sits below the 5% buffer (50M).
+        let mut requests = deployed_then_optimal!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 495_000_000, 495_000_000,
+            fixed18::u64_to_fixed18(1, 0),
+            fixed18::u64_to_fixed18(1, 0),
+        );
+
+        // There must be at least one reclaim (to == None) that pulls from a protocol back to idle.
+        let mut saw_reclaim = false;
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            if (req.to_witness().is_none()) {
+                saw_reclaim = true;
+                let from = *req.from_witness().borrow();
+                let amt = req.amount();
+                // Fill from whichever protocol the reclaim sources, then reclaim to idle.
+                if (from == type_name::with_defining_ids<ProtocolA>()) {
+                    req.fill(a_adapter.balance.split(amt), ProtocolA {});
+                } else {
+                    req.fill(b_adapter.balance.split(amt), ProtocolB {});
+                };
+                state.reclaim_from_protocol(req);
+            } else {
+                // Any non-reclaim request (move/deploy) lands on a protocol; settle it.
+                if (req.from_witness().is_some()) {
+                    let from = *req.from_witness().borrow();
+                    let amt = req.amount();
+                    if (from == type_name::with_defining_ids<ProtocolA>()) {
+                        req.fill(a_adapter.balance.split(amt), ProtocolA {});
+                    } else {
+                        req.fill(b_adapter.balance.split(amt), ProtocolB {});
+                    };
+                };
+                let to = *req.to_witness().borrow();
+                if (to == type_name::with_defining_ids<ProtocolA>()) {
+                    a_adapter.balance.join(state.allocate_to_protocol(req, ProtocolA {}));
+                } else {
+                    b_adapter.balance.join(state.allocate_to_protocol(req, ProtocolB {}));
+                };
+            };
+        };
+        requests.destroy_empty();
+
+        assert_eq!(saw_reclaim, true);
+    });
+
+    dapp.end_with_adapters();
+}
+
 #[test]
 fun test_withdraw_after_rebalance() {
     let mut dapp = deploy_with_adapters();
