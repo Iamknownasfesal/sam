@@ -162,53 +162,6 @@ export function rebalance(options: RebalanceOptions) {
         typeArguments: options.typeArguments
     });
 }
-export interface RebalanceAutoArguments {
-    self: RawTransactionArgument<string>;
-    protocolRequest: TransactionArgument;
-    fromProtocols: TransactionArgument;
-    toProtocols: TransactionArgument;
-    amounts: RawTransactionArgument<Array<number | bigint>>;
-    av: TransactionArgument;
-}
-export interface RebalanceAutoOptions {
-    package?: string;
-    arguments: RebalanceAutoArguments | [
-        self: RawTransactionArgument<string>,
-        protocolRequest: TransactionArgument,
-        fromProtocols: TransactionArgument,
-        toProtocols: TransactionArgument,
-        amounts: RawTransactionArgument<Array<number | bigint>>,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-/**
- * Permissionless rebalance: callable by anyone (no admin). Each move is validated
- * on-chain so it only routes funds toward higher (or equal) APR, using the
- * protocols' own on-chain APRs.
- */
-export function rebalanceAuto(options: RebalanceAutoOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam';
-    const argumentsTypes = [
-        null,
-        null,
-        'vector<null>',
-        'vector<null>',
-        'vector<u64>',
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "protocolRequest", "fromProtocols", "toProtocols", "amounts", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'state',
-        function: 'rebalance_auto',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
 export interface RecordPointArguments<Witness extends BcsType<any>> {
     self: RawTransactionArgument<string>;
     apr: TransactionArgument;

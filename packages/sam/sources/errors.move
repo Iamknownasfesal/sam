@@ -115,12 +115,6 @@ public(package) macro fun vector_length_mismatch(): u64 {
     14
 }
 
-// === Permissionless Rebalance Errors ===
-
-public(package) macro fun rebalance_not_improving(): u64 {
-    15
-}
-
 public(package) macro fun invalid_allocation_config(): u64 {
     16
 }

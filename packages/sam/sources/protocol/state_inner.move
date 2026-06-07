@@ -387,52 +387,6 @@ public(package) fun rebalance<CoinIn, SamCoin>(
     requests
 }
 
-/// Permissionless rebalance: anyone may call it, but every move is validated on-chain to not lower
-/// yield (the destination's APR must be >= the source's APR, where idle counts as APR 0). The APRs
-/// come from each protocol's on-chain approval, so no admin or oracle decides the allocation.
-public(package) fun rebalance_auto<CoinIn, SamCoin>(
-    state: &mut SamStateV1<CoinIn, SamCoin>,
-    from_protocols: vector<Option<TypeName>>,
-    to_protocols: vector<Option<TypeName>>,
-    amounts: vector<u64>,
-    liquidity: &vector<ProtocolLiquidity>,
-    ctx: &TxContext,
-): vector<RebalanceRequest<CoinIn>> {
-    assert!(
-        from_protocols.length() == to_protocols.length(),
-        errors::vector_length_mismatch!(),
-    );
-
-    let mut i = 0;
-    while (i < from_protocols.length()) {
-        let from_apr = apr_of(liquidity, *from_protocols.borrow(i));
-        let to_apr = apr_of(liquidity, *to_protocols.borrow(i));
-
-        assert!(to_apr.gte(from_apr), errors::rebalance_not_improving!());
-
-        i = i + 1;
-    };
-
-    rebalance(state, from_protocols, to_protocols, amounts, ctx)
-}
-
-fun apr_of(liquidity: &vector<ProtocolLiquidity>, witness: Option<TypeName>): Fixed18 {
-    if (witness.is_none()) return fixed18::zero();
-
-    let target = *witness.borrow();
-    let mut result = fixed18::zero();
-    let mut i = 0;
-
-    while (i < liquidity.length()) {
-        if (liquidity.borrow(i).witness_type_name() == target) {
-            result = liquidity.borrow(i).apr();
-        };
-        i = i + 1;
-    };
-
-    result
-}
-
 // === Optimal auto-rebalance (score = apr x depth) ===
 
 /// Records a protocol's allocation signals (learned APR + liquidity depth) on the state. Called by the

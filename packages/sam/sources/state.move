@@ -159,24 +159,6 @@ public fun rebalance<CoinIn, SamCoin>(
     state.rebalance(from_protocols, to_protocols, amounts, ctx)
 }
 
-/// Permissionless rebalance: callable by anyone (no admin). Each move is validated on-chain so it
-/// only routes funds toward higher (or equal) APR, using the protocols' own on-chain APRs.
-public fun rebalance_auto<CoinIn, SamCoin>(
-    self: &mut SAMState<CoinIn, SamCoin>,
-    protocol_request: ProtocolRequest<CoinIn>,
-    from_protocols: vector<Option<TypeName>>,
-    to_protocols: vector<Option<TypeName>>,
-    amounts: vector<u64>,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
-    av.assert_pkg_version();
-
-    let state = self.state_mut();
-    let liquidity = state.consume_protocol_earnings(protocol_request);
-    state.rebalance_auto(from_protocols, to_protocols, amounts, &liquidity, ctx)
-}
-
 /// Called by a protocol's adapter (authenticated by its `Witness`) to record its current learned APR
 /// and liquidity depth, which `rebalance_optimal` uses to score allocations.
 public fun record_point<CoinIn, SamCoin, Witness: drop>(
