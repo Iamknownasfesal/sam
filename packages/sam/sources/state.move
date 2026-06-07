@@ -113,7 +113,7 @@ public fun withdraw<CoinIn, SamCoin>(
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>) {
+): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();

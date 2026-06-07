@@ -125,7 +125,8 @@ fun test_idle_withdraw_from_protocol() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (coin, requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         assert_eq!(coin.value(), 1_000_000_000);
         assert_eq!(requests.length(), 0);
@@ -377,6 +378,85 @@ fun test_rebalance_optimal_refills_buffer() {
 }
 
 #[test]
+// A withdraw that drains idle and pulls from protocols also emits a reclaim that refills the idle buffer
+// (5% of the post-withdraw total). After settling both the user requests and the reclaim, idle is back
+// at the buffer.
+fun test_withdraw_tops_up_buffer() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut sam_coin = state.deposit(coin::mint_for_testing(1_000_000_000, scenario.ctx()), scenario.ctx());
+
+        // Deploy 400M into each protocol, leaving 200M idle.
+        let from = vector[option::none(), option::none()];
+        let to = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut deploy = state.rebalance(from, to, vector[400_000_000, 400_000_000], scenario.ctx());
+        let bal_b = state.allocate_to_protocol(deploy.pop_back(), ProtocolB {});
+        let bal_a = state.allocate_to_protocol(deploy.pop_back(), ProtocolA {});
+        a_adapter.balance.join(bal_a);
+        b_adapter.balance.join(bal_b);
+        a_adapter.available = fixed18::u64_to_fixed18(400_000_000, 9);
+        b_adapter.available = fixed18::u64_to_fixed18(400_000_000, 9);
+        deploy.destroy_empty();
+
+        // Withdraw 300M: 200M from idle, 100M pulled from protocols. Idle hits 0, so a reclaim of 5% of
+        // the 700M post-withdraw total (35M) is planned to refill the buffer.
+        let mut ptr = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, fixed18::zero(), balance::zero());
+        let liquidity = state.consume_protocol_earnings(ptr);
+
+        let (coin, mut requests, mut reclaims) = state.withdraw(
+            sam_coin.split(300_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+        assert_eq!(coin.value(), 200_000_000); // idle portion
+        assert_eq!(reclaims.length(), 1);
+
+        // Settle the user's protocol withdrawals.
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            let amt = req.get_coin_amount();
+            let w = req.get_witness();
+            if (w == type_name::with_defining_ids<ProtocolA>()) {
+                req.fill(a_adapter.balance.split(amt), ProtocolA {});
+            } else {
+                req.fill(b_adapter.balance.split(amt), ProtocolB {});
+            };
+            state.consume_withdraw(req, scenario.ctx()).destroy_for_testing();
+        };
+        requests.destroy_empty();
+
+        // Settle the buffer-refill reclaim: fill from the source protocol, reclaim into idle.
+        let mut reclaim = reclaims.pop_back();
+        let from_w = *reclaim.from_witness().borrow();
+        let amt = reclaim.amount();
+        assert_eq!(reclaim.to_witness().is_none(), true);
+        if (from_w == type_name::with_defining_ids<ProtocolA>()) {
+            reclaim.fill(a_adapter.balance.split(amt), ProtocolA {});
+        } else {
+            reclaim.fill(b_adapter.balance.split(amt), ProtocolB {});
+        };
+        state.reclaim_from_protocol(reclaim);
+        reclaims.destroy_empty();
+
+        // Idle is refilled to the 35M buffer; total is the post-withdraw 700M.
+        assert_eq!(state.balance(), 35_000_000);
+        assert_eq!(state.total_coin_in(), 700_000_000);
+
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
 fun test_withdraw_after_rebalance() {
     let mut dapp = deploy_with_adapters();
 
@@ -441,7 +521,8 @@ fun test_withdraw_after_rebalance() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         assert_eq!(coin.value(), 200_000_000);
         assert_eq!(requests.length(), 2);
@@ -512,7 +593,8 @@ fun test_withdraw_tolerates_rounding_drift() {
         );
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (mut coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         let mut req_b = requests.pop_back();
         let cb = protocol_b_adapter.balance.split(req_b.get_coin_amount());
@@ -599,7 +681,8 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (mut coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         assert_eq!(coin.value(), 200_600_000);
         assert_eq!(requests.length(), 2);
@@ -685,7 +768,8 @@ fun test_protocol_withdraw_tolerates_redeem_shortfall() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (mut coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         // 200M serviced directly from idle, 800M owed from protocols.
         assert_eq!(coin.value(), 200_000_000);
@@ -774,7 +858,8 @@ fun test_withdraw_redistributes_shortfall_across_protocols() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (mut coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (mut coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         // 200M from idle; the remaining 800M must be fully sourced from both protocols.
         assert_eq!(coin.value(), 200_000_000);
@@ -864,11 +949,12 @@ fun test_rebalance_withdraw_rebalance() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             sam_coin.split(100_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        reclaims.destroy_empty();
 
         assert_eq!(requests.length(), 0);
         assert_eq!(coin.value(), 110_050_000);
@@ -959,11 +1045,12 @@ fun test_withdraw_zero_value() {
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
 
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             coin::mint_for_testing(0, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        reclaims.destroy_empty();
 
         requests.destroy_empty();
         coin.destroy_for_testing();
@@ -1075,11 +1162,12 @@ fun test_withdraw_when_paused() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             sam_coin.split(500_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        reclaims.destroy_empty();
 
         requests.destroy_empty();
         coin.destroy_for_testing();
@@ -1129,11 +1217,12 @@ fun test_withdraw_insufficient_liquidity() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             sam_coin.split(1_000_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        reclaims.destroy_empty();
 
         destroy(requests);
         coin.destroy_for_testing();
@@ -1173,11 +1262,12 @@ fun test_partial_withdrawal() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             sam_coin.split(300_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        reclaims.destroy_empty();
 
         assert_eq!(coin.value(), 300_000_000);
         assert_eq!(state.balance(), 700_000_000);
@@ -1222,7 +1312,8 @@ fun test_full_withdrawal() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (coin, requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         assert_eq!(coin.value(), 1_000_000_000);
         assert_eq!(state.balance(), 0);
@@ -1398,7 +1489,8 @@ fun test_fee_collection_during_operations() {
         assert_eq!(state.fees().protocol(), 0);
 
         // Test withdraw fee collection
-        let (coin, mut requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         let mut request_b = requests.pop_back();
         let mut request_a = requests.pop_back();
@@ -1476,7 +1568,8 @@ fun test_fee_withdrawal() {
         assert_eq!(state.fees().protocol(), 0);
 
         // Test withdraw fee withdrawal
-        let (coin, requests) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        let (coin, requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
 
         // Expected withdraw fee
         assert_eq!(state.fees().withdraw(), 19_802_985);
@@ -1630,15 +1723,20 @@ fun test_state_updates_after_multiple_operations() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests) = state.withdraw(
+        let (coin, requests, reclaims) = state.withdraw(
             sam_coin.split(500_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
+        // The withdraw drained idle (200M) and pulled 300M from protocols, then planned a 50M reclaim
+        // (5% buffer of the 1B post-withdraw total) to refill idle: deployed drops by 300M + 50M and
+        // available rises by the 50M top-up. The reclaim balance lands in idle once settled.
+        assert_eq!(reclaims.length(), 1);
+        destroy(reclaims);
 
         assert_eq!(state.balance(), 0);
-        assert_eq!(state.available_liquidity().to_u64(9), 0);
-        assert_eq!(state.deployed_liquidity().to_u64(9), 1_000_000_000);
+        assert_eq!(state.available_liquidity().to_u64(9), 50_000_000);
+        assert_eq!(state.deployed_liquidity().to_u64(9), 950_000_000);
         assert_eq!(state.total_coin_in(), 1_000_000_000);
 
         destroy(requests);

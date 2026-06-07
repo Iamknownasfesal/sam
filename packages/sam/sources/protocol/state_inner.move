@@ -162,12 +162,16 @@ public(package) fun deposit<CoinIn, SamCoin>(
     state.treasury.borrow_mut().inner_mut().mint(sam_amount, ctx)
 }
 
+/// Returns the idle-served balance, the withdraw requests that settle the user's redemption through the
+/// adapters, and a set of reclaim requests (source -> idle) that top the idle buffer back up when this
+/// withdraw had to drain idle. The reclaims settle through `reclaim_from_protocol`, which always credits
+/// idle and never the caller, so the top-up cannot be redirected.
 public(package) fun withdraw<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     sam_coin: Coin<SamCoin>,
     liquidity: vector<ProtocolLiquidity>,
     ctx: &TxContext,
-): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>) {
+): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
     assert!(!state.paused, errors::protocol_paused!());
     assert!(sam_coin.value() > 0, errors::zero_coin_value!());
 
@@ -211,7 +215,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
             coin_in_amount,
         );
 
-        return (coin_in_balance, requests)
+        return (coin_in_balance, requests, vector[])
     };
 
     let total_available_liquidity = liquidity.fold!(fixed18::zero(), |acc, protocol_liquidity| {
@@ -292,11 +296,33 @@ public(package) fun withdraw<CoinIn, SamCoin>(
 
     assert!(remaining == 0, errors::insufficient_liquidity!());
 
+    // Withdraw requests that settle the user's redemption.
     i = 0;
     while (i < n) {
         let amt = *amounts.borrow(i);
         if (amt > 0) {
             requests.push_back(wdr::new(amt, liquidity.borrow(i).witness_type_name()));
+        };
+        i = i + 1;
+    };
+
+    let (idle_buffer_bps, _) = get_allocation_config(state);
+    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
+    let mut reclaims = vector[];
+    let mut topped = 0;
+    i = 0;
+    while (i < n && topped < buffer) {
+        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
+        let leftover = available - *amounts.borrow(i);
+        let take = min_u64(leftover, buffer - topped);
+        if (take >= MIN_DEPLOY) {
+            let take_f = fixed18::u64_to_fixed18(take, decimals);
+            state.deployed_liquidity = state.deployed_liquidity.sub(take_f);
+            state.available_liquidity = state.available_liquidity.add(take_f);
+            reclaims.push_back(
+                rbr::new<CoinIn>(take, option::some(liquidity.borrow(i).witness_type_name()), option::none()),
+            );
+            topped = topped + take;
         };
         i = i + 1;
     };
@@ -311,7 +337,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         coin_in_balance.value(),
     );
 
-    (coin_in_balance, requests)
+    (coin_in_balance, requests, reclaims)
 }
 
 public(package) fun rebalance<CoinIn, SamCoin>(
