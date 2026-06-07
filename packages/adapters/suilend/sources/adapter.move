@@ -47,7 +47,14 @@ public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
     reward_pool_table: Table<TypeName, ID>,
     mid_pool: ID,
     min_reward_redeem: u64,
+    // Base lending APR learned from the cToken ratio (routing weight only, never valuation).
     apr: u256,
+    // Reward-emission APR accounting: `reward_flow` accumulates the realized value (swapped to CoinIn) of
+    // rewards harvested since `reward_sync_ms`; `reward_apr` is the last value annualized from it. Folded
+    // into `apr` at `end_approve` so routing reflects total APY (base + rewards).
+    reward_flow: u64,
+    reward_apr: u256,
+    reward_sync_ms: u64,
 }
 
 /// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
@@ -92,6 +99,9 @@ public fun new<Pool, CoinIn, SamCoin>(
         mid_pool,
         min_reward_redeem: DEFAULT_MIN_REWARD_REDEEM,
         apr: 0,
+        reward_flow: 0,
+        reward_apr: 0,
+        reward_sync_ms: 0,
     })
 }
 
@@ -342,29 +352,45 @@ public fun harvest_reward<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
         clock,
         ctx,
     );
+    self.reward_flow = self.reward_flow + swapped.value();
     harvest.earnings.join(swapped);
 }
 
-/// Finalize the approval: report the reserve's available liquidity + accumulated earnings onto the
-/// shared request, and record the (apr, depth) routing point so `rebalance_optimal` can weight it.
+/// Finalize the approval: fold this cycle's realized reward emissions into the base ratio APR, report the
+/// reserve's available liquidity + accumulated earnings onto the shared request, and record the (apr,
+/// depth) routing point so `rebalance_optimal` weights this reserve by its total APY (base + rewards).
 public fun end_approve<Pool, CoinIn, SamCoin>(
+    self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
     state: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: &mut ProtocolRequest<CoinIn>,
     harvest: RewardHarvest<Pool, CoinIn>,
+    clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
     let RewardHarvest { earnings, available, apr, depth } = harvest;
+    let (reward_apr, flow, sync_ms) = apr::accrue_reward(
+        self.reward_apr,
+        self.reward_flow,
+        self.coin_in,
+        self.reward_sync_ms,
+        clock.timestamp_ms(),
+    );
+    self.reward_apr = reward_apr;
+    self.reward_flow = flow;
+    self.reward_sync_ms = sync_ms;
+
+    let total_apr = apr.add(fixed18::from_raw_u256(reward_apr));
     state.approve_protocol_request(
         protocol_request,
         available,
-        apr,
+        total_apr,
         earnings,
         SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     );
-    state.record_point(apr, depth, SuilendWitness<Pool, SamCoin>(), av);
+    state.record_point(total_apr, depth, SuilendWitness<Pool, SamCoin>(), av);
 }
 
 /// Exact-in swap of the whole of `input` from A to B on `pool` (a2b). Returns the B output; any A not
@@ -495,6 +521,7 @@ public fun harvest_reward_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
         clock,
         ctx,
     );
+    self.reward_flow = self.reward_flow + swapped.value();
     harvest.earnings.join(swapped);
 }
 

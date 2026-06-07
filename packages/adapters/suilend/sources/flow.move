@@ -34,7 +34,7 @@ public fun approve_suilend<SuilendPool, CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let harvest = suilend.begin_approve(state, lending_market, clock, option::none(), ctx);
-    suilend_adapter::end_approve(state, ptr, harvest, av, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Approve a non-staked Suilend reserve that pays one liquid-staking-token reward: snapshot, then redeem
@@ -63,7 +63,7 @@ public fun approve_suilend_lst<SuilendPool, CoinIn, SamCoin, RewardCoin: drop>(
         clock,
         ctx,
     );
-    suilend_adapter::end_approve(state, ptr, harvest, av, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Approve a non-staked Suilend reserve that pays one reward token: snapshot, then claim `RewardCoin`
@@ -83,7 +83,7 @@ public fun approve_suilend_reward<SuilendPool, CoinIn, SamCoin, RewardCoin, Mid>
 ) {
     let mut harvest = suilend.begin_approve(state, lending_market, clock, option::none(), ctx);
     suilend.harvest_reward(&mut harvest, lending_market, global_config, reward_pool, mid_pool, clock, ctx);
-    suilend_adapter::end_approve(state, ptr, harvest, av, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Approve the staked-SUI Suilend reserve (no rewards): snapshot liquidity + base growth and report.
@@ -105,7 +105,7 @@ public fun approve_suilend_sui<SuilendPool, SamCoin>(
         system_state,
         ctx,
     );
-    suilend_adapter::end_approve(state, ptr, harvest, av, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Deploy one Suilend market's share of the rebalance requests; return the rest untouched. Allocation is

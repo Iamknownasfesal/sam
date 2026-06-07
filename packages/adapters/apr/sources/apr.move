@@ -93,3 +93,34 @@ public fun realized(
     let growth = ((current_value - coin_in) as u256);
     growth * MS_PER_YEAR * FIXED18_BASE / ((coin_in as u256) * (elapsed as u256))
 }
+
+// === Reward-emission APR ===
+//
+// Base APR (above) is learned from the protocol's own per-share ratio and so captures only the lending
+// interest. Liquidity-mining rewards are paid as separate tokens that never move that ratio, so an
+// adapter that harvests and swaps rewards to CoinIn records their realized value separately. The adapter
+// accumulates that value (a reward below the swap floor stays buffered, contributing 0 to a cycle) in its
+// own `reward_flow` field, and `accrue_reward` annualizes it against the deposited principal once enough
+// time has elapsed. A cycle with no realized reward keeps the previously learned value rather than
+// zeroing it, so buffering does not make the weight flap. The result is added to the base APR to form the
+// routing weight; it never affects valuation.
+
+/// Annualize accumulated reward `flow` (CoinIn value) against `principal` since `last_ms`. Returns the
+/// `(reward_apr, flow, sync_ms)` the adapter should store next: it advances and zeroes the flow only when
+/// it computes a fresh value, otherwise it keeps accumulating and retains `prev_apr`. This is pure: the
+/// adapter holds the state in struct fields and threads it through.
+public fun accrue_reward(
+    prev_apr: u256,
+    flow: u64,
+    principal: u64,
+    last_ms: u64,
+    now_ms: u64,
+): (u256, u64, u64) {
+    if (last_ms == 0) return (prev_apr, flow, now_ms); // first observation: start the clock
+    if (flow == 0 || principal == 0) return (prev_apr, flow, last_ms);
+
+    let computed = realized(0, principal, principal + flow, last_ms, now_ms);
+    if (computed == 0) return (prev_apr, flow, last_ms); // not enough time yet; keep accumulating
+
+    (computed, 0, now_ms)
+}

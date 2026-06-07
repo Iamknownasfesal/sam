@@ -41,7 +41,7 @@ public fun approve_navi<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let harvest = navi.begin_approve(state, clock, oracle, storage, pool, incentive_v2, incentive_v3);
-    navi_adapter::end_approve(state, ptr, harvest, av, ctx);
+    navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Approve a non-staked NAVI reserve that pays one reward token: harvest base growth, then claim
@@ -74,7 +74,7 @@ public fun approve_navi_reward<CoinIn, SamCoin, RewardCoin, Mid>(
         reward_pool,
         mid_pool,
     );
-    navi_adapter::end_approve(state, ptr, harvest, av, ctx);
+    navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Approve the staked-SUI NAVI reserve (no rewards): harvest base growth through the unstake flow,
@@ -104,7 +104,7 @@ public fun approve_navi_sui<CoinIn, SamCoin>(
         system_state,
         ctx,
     );
-    navi_adapter::end_approve(state, ptr, harvest, av, ctx);
+    navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
 /// Deploy the NAVI share of the rebalance requests. The vector must contain only NAVI requests (the
