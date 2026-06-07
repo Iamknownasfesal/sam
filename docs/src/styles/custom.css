@@ -104,7 +104,6 @@
 
 /* ---- Header --------------------------------------------------------------- */
 .header {
-  border-bottom: 1px solid var(--sl-color-hairline);
   backdrop-filter: blur(10px);
 }
 site-search button,
