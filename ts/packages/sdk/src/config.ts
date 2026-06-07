@@ -182,8 +182,8 @@ export const MAINNET: SamConfig = {
     samType: '0x33ea4e67f076ebc0315e9a881a19e422ab3b264409c78392294cc752cc33411f',
     apr: '0xb23208de702112f80bc9a36b441c9d5df3be072e7e7157be09d8818cefb57533',
     scallop: '0xdb73943bb7b338a77f45f439b51a6df1a74c8f5bb8a7c6fe040a6e67c6990426',
-    suilend: '0xe40767ec6660554e543531fd66839f28c6b48d1af71daae4667ee6cce6ff535a',
-    naviAdapter: '0xd9f8f385d5b8d52ca81248844798756d6ea50a8df2f6b8a4859f5ab7d19635fd',
+    suilend: '0x9812a12e6719f215756002a71acf1312bd03984bc59d8f06d17661d36152a8e2',
+    naviAdapter: '0xc6f4e905ce06f2c1e6e541f57e717fe165c6a4dbca533f6af6abf25c56b049e7',
     samSui: '0x37ca5fb9d24ba06921533468356d2b31d453c77cc8c72e83cb506d8d8a02f565',
     samUsdc: '0xb535492d6003dbb879fce215510e10ad01490432c25bb363d94ad24896667042',
   },
@@ -204,13 +204,13 @@ export const MAINNET: SamConfig = {
       coinMetadata: '0xcea491d6d2698c79fe2fa494b7db5ce9e7749a407415b63aa8ab56b9eb9b78ee',
       adapters: {
         scallop: '0x723194e1afbed26fc148a22d7b7ee756316f08814f1d56e88a3a70fce9e9cad8',
-        navi: '0xd4476432d02ab777af5f47e7512a69978da53c94feecbdf8593e6d30abb3b21c',
+        navi: '0x6d74f8132a9ebbf8019485a6da17bb33073369a40ec0bc89a187b86f8ac2cd80',
       },
       scallop: { poolType: '0x2::sui::SUI', market: SCALLOP_MARKET, version: SCALLOP_VERSION },
       suilendMarkets: [
         {
           id: 'main',
-          adapter: '0x6488935ee5a9e09999d3c13d24c68fb9c08026d191c0238a07750ae2fa03b80e',
+          adapter: '0xd527bb58f7cf01f138d1005847883c16db1c0c00de55a271046d4b384cf667c3',
           lendingMarket: SUILEND_MARKET,
           poolType: SUILEND_MAIN_POOL,
           reserveArrayIndex: 0,
@@ -242,13 +242,13 @@ export const MAINNET: SamConfig = {
       coinMetadata: '0x6f2fb443e1664cce33416555204f43fd378971bcd7d4df1480458864b5eda175',
       adapters: {
         scallop: '0xc9b1fd6576144c8ca4e0e29b6f15350fc832e9a60812f174f4cce28122257a73',
-        navi: '0x1104b1b6e5b17a14b2cf3b6ece195d871e000ad01cdcc578394102a9af4403c1',
+        navi: '0x2769b295dbecdd7abe2c47ee366afc6e8e4716136c52134f5b289e83c803676b',
       },
       scallop: { poolType: USDC_TYPE, market: SCALLOP_MARKET, version: SCALLOP_VERSION },
       suilendMarkets: [
         {
           id: 'main',
-          adapter: '0xaa3f7d760c5a7d64e3213e831c51eba0c1805a130d850eefb56a38351435f93b',
+          adapter: '0x295d6e16cd0a4b842bc4b509f7ef645628d64b25db92c6c9287def6441cd6b10',
           lendingMarket: SUILEND_MARKET,
           poolType: SUILEND_MAIN_POOL,
           reserveArrayIndex: 7,
@@ -258,7 +258,7 @@ export const MAINNET: SamConfig = {
         },
         {
           id: 'ember',
-          adapter: '0x9e0c61e156bbaacac9be63befce9f9e9a03879334fb243ddb8f1c62728356f3f',
+          adapter: '0x1163d34ef931bd17f653a6e1a299440c34cb84b84e3a9e9c31f22dab850f0f31',
           lendingMarket: EMBER_MARKET,
           poolType: EMBER_POOL,
           reserveArrayIndex: 1,
@@ -268,7 +268,7 @@ export const MAINNET: SamConfig = {
         },
         {
           id: 'matrixdock',
-          adapter: '0xcbb1c0ec049086a649510c14b931d99759b335463f43747a5a5c0cb90d9918f5',
+          adapter: '0x61ccc176130e4eca1515a89ff571fb1c41cfc097006e1eef8579b0e70cceda40',
           lendingMarket: MATRIXDOCK_MARKET,
           poolType: MATRIXDOCK_POOL,
           reserveArrayIndex: 1,

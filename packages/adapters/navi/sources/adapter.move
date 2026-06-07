@@ -253,6 +253,47 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
     )
 }
 
+/// Withdraw the requested amount from the NAVI reserve to fill a rebalance request, so funds can be moved
+/// from NAVI to another protocol (protocol->protocol and protocol->idle rebalances). Mirrors `withdraw_wdr`
+/// but settles a `RebalanceRequest`.
+public fun withdraw_rbr<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    state: &mut SAMState<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let amount = rebalance_request.amount();
+
+    self.coin_in = self.coin_in - amount;
+
+    let redeemed = incentive_v3::withdraw_with_account_cap(
+        clock,
+        oracle,
+        storage,
+        pool,
+        self.asset,
+        amount,
+        incentive_v2,
+        incentive_v3,
+        &self.account_cap,
+    );
+
+    state.fill_rebalance_request(
+        rebalance_request,
+        redeemed,
+        NaviWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
 /// Open an approval for a non-staked reserve: learn the realized APR on-chain from NAVI's supply index,
 /// harvest the accrued base growth, and snapshot the reserve's available liquidity + depth. Fold in any
 /// rewards with `harvest_reward`, then finalize with `end_approve`.
@@ -308,6 +349,50 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
 
     state.fill_withdraw_request(
         withdraw_request,
+        redeemed,
+        NaviWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
+/// Staked-reserve variant of `withdraw_rbr` for SUI: withdraws through the unstake flow so NAVI's staked
+/// SUI reserve can also be rebalanced to another protocol or to idle. Mirrors `withdraw_wdr_sui` but
+/// settles a `RebalanceRequest`.
+public fun withdraw_rbr_sui<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    state: &mut SAMState<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    system_state: &mut SuiSystemState,
+    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let amount = rebalance_request.amount();
+
+    self.coin_in = self.coin_in - amount;
+
+    let redeemed = incentive_v3::withdraw_with_account_cap_v2(
+        clock,
+        oracle,
+        storage,
+        pool,
+        self.asset,
+        amount,
+        incentive_v2,
+        incentive_v3,
+        &self.account_cap,
+        system_state,
+        ctx,
+    );
+
+    state.fill_rebalance_request(
+        rebalance_request,
         redeemed,
         NaviWitness<SamCoin>(),
         av,
