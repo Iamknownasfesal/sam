@@ -6,10 +6,11 @@ import { usePathname } from 'next/navigation';
 import clsx from 'clsx';
 import { ConnectWallet } from '@/components/ConnectWallet';
 
-const NAV = [
+const NAV: { href: string; label: string; external?: boolean }[] = [
   { href: '/buy', label: 'BUY/REDEEM' },
   { href: '/earn', label: 'EARN' },
   { href: '/portfolio', label: 'PORTFOLIO' },
+  { href: 'https://docs.usesam.xyz', label: 'DOCS', external: true },
 ];
 
 export function Header() {
@@ -22,6 +23,19 @@ export function Header() {
         </Link>
         <nav className="flex gap-3 sm:gap-6 text-[11px] sm:text-xs tracking-wide sm:tracking-wider">
           {NAV.map((n) => {
+            if (n.external) {
+              return (
+                <a
+                  key={n.href}
+                  href={n.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="whitespace-nowrap transition-colors text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+                >
+                  {n.label}
+                </a>
+              );
+            }
             const active = n.href === '/' ? path === '/' : path.startsWith(n.href);
             return (
               <Link

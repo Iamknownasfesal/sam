@@ -2,7 +2,7 @@
 
 The vault keeps two running totals:
 
-* `C` = `total_coin_in` — the tracked value of the whole pool (idle + deployed), in base units.
+* `C` = `total_coin_in`, the tracked value of the whole pool (idle + deployed), in base units.
 * `S` = the total supply of share tokens (`samSUI` / `samUSDC`).
 
 The price of one share is `C / S`. Everything below is just careful rounding around that ratio.
@@ -52,7 +52,7 @@ you.
 
 ## How yield raises the price
 
-When the vault earns — protocol interest, harvested rewards, or a vesting incentive — the earned
+When the vault earns, protocol interest, harvested rewards, or a vesting incentive, the earned
 amount `e` is added to the pool **without minting any shares**:
 
 $$
@@ -68,7 +68,7 @@ underlying over time.
 Because minting rounds **down** and burning rounds **down**, a deposit immediately followed by a
 withdrawal always returns slightly **less** than you put in (the dust stays in the pool). There is
 no rounding direction that pays a depositor more than their fair share, so the share price can only
-move up from yield — never be gamed by deposit/withdraw cycles.
+move up from yield, never be gamed by deposit/withdraw cycles.
 
 ## A worked example
 
@@ -76,5 +76,5 @@ Suppose the pool is `C = 1_000` USDC-units and `S = 1_000` shares (price `1.0`).
 
 1. The vault earns `200` from interest: `C = 1_200`, `S = 1_000`. Price is now `1.2`.
 2. You deposit `600`: shares = `⌊600 · 1000 / 1200⌋ = 500`. Now `C = 1_800`, `S = 1_500`.
-3. You hold `500` shares worth `500 · 1800 / 1500 = 600` — exactly what you put in, at the higher
+3. You hold `500` shares worth `500 · 1800 / 1500 = 600`, exactly what you put in, at the higher
    price. Later, as `C` keeps growing, those same `500` shares redeem for more.

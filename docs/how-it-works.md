@@ -26,7 +26,7 @@ withdrawals. How much goes where is decided by each protocol's measured yield. S
 Deployed funds accrue interest in the underlying protocols, and some protocols also pay **bonus
 reward tokens** (like sSUI, BLUE, DEEP, vSUI). SAM:
 
-* measures each protocol's realized interest on-chain (no oracle — see
+* measures each protocol's realized interest on-chain (no oracle, see
   [How yield is measured](math/apr.md)), and
 * harvests reward tokens and swaps them back into the vault's coin, compounding them in (see
   [Reward harvesting](math/reward-harvesting.md)).
@@ -37,7 +37,7 @@ lifts the price the same way.
 
 ## 4. Rebalance → chase the best yield
 
-Anyone can trigger a rebalance — it is permissionless and the allocation is computed entirely
+Anyone can trigger a rebalance, it is permissionless and the allocation is computed entirely
 on-chain, so no one decides the split by hand. The rebalancer:
 
 * harvests yield and rewards from every protocol,

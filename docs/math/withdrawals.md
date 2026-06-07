@@ -1,7 +1,7 @@
 # Withdrawals
 
 When you redeem, SAM burns your shares at the current price and returns the underlying. The design
-goal is that the vault is **always redeemable** — you can get out any time, down to the last unit.
+goal is that the vault is **always redeemable**, you can get out any time, down to the last unit.
 
 ## What you receive
 
@@ -18,7 +18,7 @@ where `C` is `total_coin_in` and `S` is total shares. This is your pro-rata slic
 
 SAM serves your redemption in two layers:
 
-1. **Idle buffer first.** The liquid balance covers your withdrawal up to whatever it holds —
+1. **Idle buffer first.** The liquid balance covers your withdrawal up to whatever it holds:
    instant, no protocol interaction.
 2. **Protocols for the rest.** If your withdrawal is larger than idle, the remainder is pulled from
    the lending protocols.
@@ -29,7 +29,7 @@ Because a slice of the vault is always kept liquid (the [idle buffer](math/rebal
 ## How the protocol portion is split
 
 The amount pulled from protocols is spread so it drains the **most liquid, lowest-yielding**
-positions first — leaving the high-yielding capital working as long as possible. Each protocol's
+positions first, leaving the high-yielding capital working as long as possible. Each protocol's
 pull-weight is:
 
 $$
@@ -38,7 +38,7 @@ $$
 
 Higher available liquidity raises the weight; higher APR lowers it. SAM then makes a first pass
 assigning each protocol its weighted share (capped by what it can actually return), and a second
-pass that greedily covers any shortfall from protocols with spare liquidity — so the full amount is
+pass that greedily covers any shortfall from protocols with spare liquidity, so the full amount is
 always gathered as long as the liquidity exists.
 
 After serving you, if the idle buffer was drawn down, SAM tops it back up from any remaining

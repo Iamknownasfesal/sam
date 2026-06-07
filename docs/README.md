@@ -5,7 +5,7 @@ description: What SAM is, how it prices your shares, and how it earns
 # Introduction
 
 SAM is a yield vault for Sui. You deposit **SUI** or **USDC** and receive a yield-bearing
-share token — **`samSUI`** or **`samUSDC`**. Behind that token, SAM spreads your deposit across
+share token, **`samSUI`** or **`samUSDC`**. Behind that token, SAM spreads your deposit across
 several money markets (Scallop, Suilend, NAVI) and continuously moves liquidity toward the best
 yield. The share price only ever rises as the vault earns; you can redeem any time for principal
 plus accrued yield.
@@ -26,11 +26,11 @@ $$
 $$
 
 Deposits mint shares at that price, withdrawals burn shares at that price, and **yield raises
-`total_coin_in` without minting new shares** — so every existing share becomes worth more. That is
+`total_coin_in` without minting new shares**, so every existing share becomes worth more. That is
 the whole engine; the rest of these pages fill in the details.
 
 {% hint style="info" %}
-The vault never values itself by looking at a raw wallet balance — value is **tracked** as it
+The vault never values itself by looking at a raw wallet balance, value is **tracked** as it
 flows in and out. This is why simply sending tokens to the vault does nothing to the share price,
 and why your shares are always backed by real assets.
 {% endhint %}

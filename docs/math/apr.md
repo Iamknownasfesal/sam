@@ -2,7 +2,7 @@
 
 To decide where to put money, SAM needs to know how much each protocol is actually earning. It
 does **not** trust an admin feed or an external oracle. Instead it measures realized yield directly
-on-chain and annualizes it. The result is a per-protocol **APR** used only as a routing weight — it
+on-chain and annualizes it. The result is a per-protocol **APR** used only as a routing weight, it
 never affects how your shares are valued.
 
 There are two parts to a protocol's APR: the **base** (lending interest) and the **reward** (bonus
@@ -14,7 +14,7 @@ $$
 
 APRs are in Fixed18, where `1e18 = 100%`.
 
-## Base APR — from the protocol's own price-per-share
+## Base APR: from the protocol's own price-per-share
 
 Lending protocols represent your deposit as receipt tokens (cTokens / market coins) whose
 **per-share ratio** rises as interest accrues. SAM records this ratio at each observation and
@@ -28,8 +28,8 @@ $$
 
 where
 
-* `r_now`, `r_last` — the protocol's per-share ratio now and at the previous observation,
-* `Δt` — milliseconds elapsed between them,
+* `r_now`, `r_last`, the protocol's per-share ratio now and at the previous observation,
+* `Δt`, milliseconds elapsed between them,
 * `MS_PER_YEAR = 31_536_000_000` (the number of milliseconds in a year).
 
 Reading it left to right: `(r_now − r_last) / r_last` is the **fractional growth** of the position
@@ -42,7 +42,7 @@ Two guards keep this stable:
   tiny window can't produce a wild number.
 * If the ratio didn't go up, the previous APR is kept rather than reading a negative or zero rate.
 
-## Reward APR — from realized, swapped rewards
+## Reward APR: from realized, swapped rewards
 
 Some reserves pay separate reward tokens that never move the lending ratio. SAM harvests them,
 swaps them into the vault's coin, and accumulates the realized value as a `flow`. That flow is then
@@ -76,6 +76,6 @@ pool toward it. See [Rebalancing](math/rebalancing.md) and
 
 Every input is a value the protocol reports about **your own** position (its per-share ratio) or a
 reward SAM actually received and swapped. There is no external price feed to manipulate, and the
-APR only ever decides **routing weights** — it never changes your share price or how much you can
+APR only ever decides **routing weights**, it never changes your share price or how much you can
 withdraw. The worst a wrong weight could do is allocate sub-optimally; it cannot move funds
 anywhere they could be lost.

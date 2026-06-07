@@ -44,7 +44,7 @@ $$
 $$
 
 At `10%`, of every `100` units of yield harvested, `90` lift the share price for holders and `10`
-go to the protocol. You are only charged on yield that was actually earned — never on your
+go to the protocol. You are only charged on yield that was actually earned, never on your
 principal.
 
 {% hint style="info" %}
