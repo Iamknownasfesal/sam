@@ -412,95 +412,148 @@ public(package) fun record_point<CoinIn, SamCoin, Witness>(
 /// also capped at MAX_EXPOSURE_BPS of the deployable amount for diversification, and an idle buffer of
 /// IDLE_BUFFER_BPS of the vault total is always kept liquid for instant withdrawals. Falls back to an
 /// even split when no APR has been learned yet. Computed entirely on-chain.
+/// Permissionless full rebalance toward the APR-weighted target. Unlike a deploy-only pass, this both
+/// deploys idle AND moves already-deployed liquidity: it computes each protocol's target share of the
+/// whole pool (idle - buffer + currently deployed), then funds every under-target protocol from idle
+/// first and from over-target protocols second, emitting `idle -> sink` deploys and direct `source ->
+/// sink` moves. Moves never touch idle (so they don't depend on reclaimed funds being available mid-call)
+/// and are bounded by each source's withdrawable `available_liquidity`, so an illiquid protocol simply
+/// contributes less rather than aborting. Anyone may call it; the allocation is computed on-chain from the
+/// protocols' own learned APRs, so no caller or admin decides it. `liquidity` is the per-protocol snapshot
+/// from the approval cycle (deployed + apr per protocol).
 public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
+    liquidity: &vector<ProtocolLiquidity>,
     ctx: &TxContext,
 ): vector<RebalanceRequest<CoinIn>> {
     assert!(!state.paused, errors::protocol_paused!());
 
-    let idle = state.balance.value();
-    let protocols = state.registry.borrow().get_all_type_names();
-
     let mut requests = vector[];
-    if (idle == 0 || protocols.is_empty()) return requests;
+    let n = liquidity.length();
+    if (n == 0) return requests;
 
     let decimals = state.decimals;
     let (idle_buffer_bps, max_exposure_bps) = get_allocation_config(state);
 
-    // Keep an idle buffer (% of vault total) so small withdrawals are served instantly without
-    // unwinding protocol positions.
-    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
-    if (idle <= buffer) return requests;
-    let deployable = idle - buffer;
-    // Dust above the buffer would deploy in sub-mint amounts that abort; leave it idle until it grows.
-    if (deployable < MIN_DEPLOY) return requests;
-
-    // Total learned APR; if zero (nothing learned yet) fall back to an even split.
+    // Per-protocol current deployed (withdrawable) and total learned APR.
+    let mut current = vector[];
+    let mut total_current = 0;
     let mut total_apr = fixed18::zero();
-    protocols.do_ref!(|tn| {
-        let (apr, _) = point_of(state, *tn);
-        total_apr = total_apr.add(apr);
+    liquidity.do_ref!(|pl| {
+        let cur = pl.available_liquidity().to_u64(decimals);
+        current.push_back(cur);
+        total_current = total_current + cur;
+        total_apr = total_apr.add(pl.apr());
     });
+
+    // Idle is treated as a node with target = buffer: the pool spread across protocols is everything
+    // above the buffer (idle surplus + all deployed). When idle < buffer the pool shrinks below the
+    // deployed total, so the net is a reclaim from protocols back into idle to refill the buffer.
+    let idle = state.balance.value();
+    let total = idle + total_current;
+    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
+    let pool = if (total > buffer) total - buffer else 0;
+    if (pool == 0) return requests;
+
+    // Idle available to deploy this round (only the surplus above the buffer).
+    let idle_left_init = if (idle > buffer) idle - buffer else 0;
     let use_even = total_apr.is_zero();
+    let pool_fixed18 = fixed18::u64_to_fixed18(pool, decimals);
+    let max_per = (((pool as u128) * (max_exposure_bps as u128)) / 10_000) as u64;
 
-    let n = protocols.length();
-    // Per-protocol diversification cap for this rebalance.
-    let max_per = (((deployable as u128) * (max_exposure_bps as u128)) / 10_000) as u64;
-    let deployable_fixed18 = fixed18::u64_to_fixed18(deployable, decimals);
-    let mut distributed = 0;
-    let mut ev_to = vector[];
-    let mut ev_amounts = vector[];
+    // Target per protocol (APR-weighted, capped) and remaining releasable supply of over-target ones.
+    let mut target = vector[];
+    let mut supply = vector[];
     let mut i = 0;
-
     while (i < n) {
-        let tn = *protocols.borrow(i);
-        let (apr, depth) = point_of(state, tn);
-
+        let apr = liquidity.borrow(i).apr();
         let want = if (use_even) {
-            deployable / n
+            pool / n
         } else {
-            apr.div_down(total_apr).mul_down(deployable_fixed18).to_u64(decimals)
+            apr.div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals)
         };
-
-        // Caps: diversification (max exposure this round), then the protocol's available depth
-        // (withdrawability), then whatever deployable is left.
-        let mut amount = min_u64(want, max_per);
-        amount = min_u64(amount, depth.to_u64(decimals));
-        amount = min_u64(amount, deployable - distributed);
-
-        // Skip a protocol whose share is sub-mint dust (avoids mint_market_coin_too_small aborts).
-        if (amount >= MIN_DEPLOY) {
-            let amount_fixed18 = fixed18::u64_to_fixed18(amount, decimals);
-            state.available_liquidity = state.available_liquidity.sub(amount_fixed18);
-            state.deployed_liquidity = state.deployed_liquidity.add(amount_fixed18);
-
-            let mut request = rbr::new<CoinIn>(amount, option::none(), option::some(tn));
-            request.fill_idle(state.balance.split(amount));
-            requests.push_back(request);
-
-            ev_to.push_back(option::some(tn));
-            ev_amounts.push_back(amount);
-            distributed = distributed + amount;
-        };
-
+        let t = min_u64(want, max_per);
+        target.push_back(t);
+        let cur = *current.borrow(i);
+        supply.push_back(if (cur > t) cur - t else 0);
         i = i + 1;
     };
 
-    events::rebalance(vector[], ev_to, ev_amounts, tx_context::sender(ctx));
+    let mut ev_from = vector[];
+    let mut ev_to = vector[];
+    let mut ev_amounts = vector[];
+    let mut idle_left = idle_left_init;
+
+    // For each under-target protocol, fund its deficit from idle first, then from over-target protocols.
+    let mut s = 0;
+    while (s < n) {
+        let cur = *current.borrow(s);
+        let t = *target.borrow(s);
+        if (t > cur) {
+            let sink = liquidity.borrow(s).witness_type_name();
+            let mut demand = t - cur;
+
+            // Deploy idle into the sink (sub-mint dust is skipped to avoid mint aborts).
+            let from_idle = min_u64(demand, idle_left);
+            if (from_idle >= MIN_DEPLOY) {
+                let amt_f = fixed18::u64_to_fixed18(from_idle, decimals);
+                state.available_liquidity = state.available_liquidity.sub(amt_f);
+                state.deployed_liquidity = state.deployed_liquidity.add(amt_f);
+                let mut req = rbr::new<CoinIn>(from_idle, option::none(), option::some(sink));
+                req.fill_idle(state.balance.split(from_idle));
+                requests.push_back(req);
+                ev_from.push_back(option::none());
+                ev_to.push_back(option::some(sink));
+                ev_amounts.push_back(from_idle);
+                idle_left = idle_left - from_idle;
+                demand = demand - from_idle;
+            };
+
+            // Move the rest directly from over-target protocols (source -> sink; idle untouched).
+            let mut src = 0;
+            while (src < n && demand >= MIN_DEPLOY) {
+                let sup = *supply.borrow(src);
+                if (src != s && sup >= MIN_DEPLOY) {
+                    let move_amt = min_u64(demand, sup);
+                    let source = liquidity.borrow(src).witness_type_name();
+                    requests.push_back(rbr::new<CoinIn>(move_amt, option::some(source), option::some(sink)));
+                    ev_from.push_back(option::some(source));
+                    ev_to.push_back(option::some(sink));
+                    ev_amounts.push_back(move_amt);
+                    *supply.borrow_mut(src) = sup - move_amt;
+                    demand = demand - move_amt;
+                };
+                src = src + 1;
+            };
+        };
+        s = s + 1;
+    };
+
+    // Refill the idle buffer: when idle is below it, reclaim the leftover over-target supply back into
+    // idle (source -> idle). Capped at the shortfall, so idle is topped up to the buffer and no more.
+    let mut idle_demand = if (idle < buffer) buffer - idle else 0;
+    let mut src = 0;
+    while (src < n && idle_demand >= MIN_DEPLOY) {
+        let sup = *supply.borrow(src);
+        if (sup >= MIN_DEPLOY) {
+            let amount = min_u64(idle_demand, sup);
+            let source = liquidity.borrow(src).witness_type_name();
+            let amt_f = fixed18::u64_to_fixed18(amount, decimals);
+            state.deployed_liquidity = state.deployed_liquidity.sub(amt_f);
+            state.available_liquidity = state.available_liquidity.add(amt_f);
+            requests.push_back(rbr::new<CoinIn>(amount, option::some(source), option::none()));
+            ev_from.push_back(option::some(source));
+            ev_to.push_back(option::none());
+            ev_amounts.push_back(amount);
+            *supply.borrow_mut(src) = sup - amount;
+            idle_demand = idle_demand - amount;
+        };
+        src = src + 1;
+    };
+
+    events::rebalance(ev_from, ev_to, ev_amounts, tx_context::sender(ctx));
 
     requests
-}
-
-fun point_of<CoinIn, SamCoin>(
-    state: &SamStateV1<CoinIn, SamCoin>,
-    witness: TypeName,
-): (Fixed18, Fixed18) {
-    if (state.points.contains(&witness)) {
-        let point = state.points.get(&witness);
-        (point.point_apr(), point.point_depth())
-    } else {
-        (fixed18::zero(), fixed18::zero())
-    }
 }
 
 public(package) fun allocate_to_protocol<CoinIn, SamCoin, ToWitness: drop>(

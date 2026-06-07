@@ -97,9 +97,12 @@ public fun deposit_and_rebalance<CoinIn, SamCoin>(
 
     let state = self.state_mut();
     state.accrue_incentive(clock);
-    state.consume_protocol_earnings(protocol_request);
+    // Snapshot per-protocol deployed + apr from the approval cycle, fold earnings, add the deposit to
+    // idle, then rebalance the whole pool toward target. The deposit only touches idle, so the snapshot
+    // stays accurate for the move computation.
+    let liquidity = state.consume_protocol_earnings(protocol_request);
     let sam_coin = state.deposit(coin_in, ctx);
-    let requests = state.rebalance_optimal(ctx);
+    let requests = state.rebalance_optimal(&liquidity, ctx);
     (sam_coin, requests)
 }
 
@@ -117,27 +120,6 @@ public fun withdraw<CoinIn, SamCoin>(
     state.accrue_incentive(clock);
     let liquidity = state.consume_protocol_earnings(protocol_request);
     state.withdraw(sam_coin, liquidity, ctx)
-}
-
-/// Withdraw and, in the same approval cycle, deploy any residual idle balance back across protocols
-/// so the vault is left fully allocated. Returns the idle-funded balance, the withdraw requests to
-/// settle through the adapters, and the rebalance requests to route through `allocate_to_protocol`.
-public fun withdraw_and_rebalance<CoinIn, SamCoin>(
-    self: &mut SAMState<CoinIn, SamCoin>,
-    sam_coin: Coin<SamCoin>,
-    protocol_request: ProtocolRequest<CoinIn>,
-    clock: &Clock,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
-    av.assert_pkg_version();
-
-    let state = self.state_mut();
-    state.accrue_incentive(clock);
-    let liquidity = state.consume_protocol_earnings(protocol_request);
-    let (balance_out, withdraw_requests) = state.withdraw(sam_coin, liquidity, ctx);
-    let rebalance_requests = state.rebalance_optimal(ctx);
-    (balance_out, withdraw_requests, rebalance_requests)
 }
 
 // === Rebalance Functions ===
@@ -184,8 +166,8 @@ public fun rebalance_optimal<CoinIn, SamCoin>(
     av.assert_pkg_version();
 
     let state = self.state_mut();
-    state.consume_protocol_earnings(protocol_request);
-    state.rebalance_optimal(ctx)
+    let liquidity = state.consume_protocol_earnings(protocol_request);
+    state.rebalance_optimal(&liquidity, ctx)
 }
 
 // === Admin Functions ===
