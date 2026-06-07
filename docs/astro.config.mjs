@@ -16,6 +16,13 @@ export default defineConfig({
       title: 'SAM Docs',
       description: 'How SAM works: shares, yields, rebalancing, and withdrawals.',
       logo: { src: './src/assets/logo.png', alt: 'SAM', replacesTitle: true },
+      favicon: '/favicon.svg',
+      // Static social-card image (1500x500). Starlight already emits og/twitter title + description.
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: 'https://docs.usesam.xyz/og.png' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://docs.usesam.xyz/og.png' } },
+        { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+      ],
       // KaTeX stylesheet is bundled (no CDN), so math renders offline.
       customCss: ['katex/dist/katex.min.css', './src/styles/custom.css'],
       sidebar: [
