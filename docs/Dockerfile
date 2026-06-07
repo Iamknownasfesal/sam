@@ -2,6 +2,10 @@
 FROM oven/bun:1.3 AS build
 WORKDIR /app
 
+# Pagefind (Starlight's search indexer) shells out to Node, which the bun image lacks. Without it
+# the search index is silently skipped. Install Node here, in a cached layer ahead of the source.
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm && rm -rf /var/lib/apt/lists/*
+
 # Manifests first for better layer caching.
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile || bun install
