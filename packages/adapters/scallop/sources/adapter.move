@@ -72,6 +72,11 @@ public fun withdraw_wdr<Pool, CoinIn, SamCoin>(
         balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue,
     );
 
+    // Clamp to the held MarketCoins: minting floors the MarketCoins received while crediting the full
+    // underlying to coin_in, so accumulated dust makes the requested redeem exceed the held position on a
+    // full drain, which would abort the split. The dust shortfall stays as protocol yield.
+    let amount_to_redeem = if (amount_to_redeem > self.balance.value()) self.balance.value() else amount_to_redeem;
+
     let mut redeemed_balance = redeem::redeem(
         sca_version,
         market,
@@ -124,6 +129,10 @@ public fun withdraw_rbr<Pool, CoinIn, SamCoin>(
         balance_sheet_market_coin_supply,
         balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue,
     );
+
+    // Clamp to the held MarketCoins so accumulated mint-floor dust can never make a full drain redeem more
+    // than the held position (which would abort the split). The dust shortfall stays as protocol yield.
+    let amount_to_redeem = if (amount_to_redeem > self.balance.value()) self.balance.value() else amount_to_redeem;
 
     let mut redeemed_balance = redeem::redeem(
         sca_version,

@@ -35,3 +35,5 @@ dist/
 .next/
 **/.next/
 out/
+
+.claude/

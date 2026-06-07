@@ -30,7 +30,7 @@ public struct SAMState<phantom CoinIn, phantom SamCoin> has key {
     id: UID,
 }
 
-// === New SAM Functions ===
+// === Constructors ===
 
 public fun new<CoinIn, SamCoin>(
     treasury_cap: TreasuryCap<SamCoin>,

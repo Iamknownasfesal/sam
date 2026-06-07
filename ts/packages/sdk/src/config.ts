@@ -38,7 +38,7 @@ export interface NaviRefs {
   priceOracle: string;
   /** NAVI reserve asset id (SUI = 0, native USDC = 10). */
   asset: number;
-  /** Whether NAVI liquid-stakes this reserve (SUI) and so needs the v2 staked withdraw. */
+  /** Whether NAVI liquid-stakes this reserve (SUI) and so needs the staked withdraw flow. */
   staked: boolean;
   /** Oracle-update objects: NAVI withdrawals value the account and abort on a stale price, so the
    * feed must be refreshed (`oracle_pro::update_single_price`) in the same PTB before withdrawing. */
@@ -175,21 +175,19 @@ const NAVI_SHARED = {
 export const MAINNET: SamConfig = {
   network: 'mainnet',
   rpcUrl: 'https://fullnode.mainnet.sui.io:443',
-  // Fresh full protocol deploy (2026-06): sam core with incentives + the two adapter fixes (withdraw
-  // ctoken-rounding clamp, empty-obligation reward-claim guard). All ids below are from this deploy.
   packages: {
-    sam: '0x33ea4e67f076ebc0315e9a881a19e422ab3b264409c78392294cc752cc33411f',
-    samType: '0x33ea4e67f076ebc0315e9a881a19e422ab3b264409c78392294cc752cc33411f',
-    apr: '0xb23208de702112f80bc9a36b441c9d5df3be072e7e7157be09d8818cefb57533',
-    scallop: '0xdb73943bb7b338a77f45f439b51a6df1a74c8f5bb8a7c6fe040a6e67c6990426',
-    suilend: '0x9812a12e6719f215756002a71acf1312bd03984bc59d8f06d17661d36152a8e2',
-    naviAdapter: '0xc6f4e905ce06f2c1e6e541f57e717fe165c6a4dbca533f6af6abf25c56b049e7',
-    samSui: '0x37ca5fb9d24ba06921533468356d2b31d453c77cc8c72e83cb506d8d8a02f565',
-    samUsdc: '0xb535492d6003dbb879fce215510e10ad01490432c25bb363d94ad24896667042',
+    sam: '0xcf5c0a46b9fbee0a0f46ae41b9c8305cb2075f105436aba49cce3ff6551f573b',
+    samType: '0xcf5c0a46b9fbee0a0f46ae41b9c8305cb2075f105436aba49cce3ff6551f573b',
+    apr: '0xd5366683e57f2cbb9ed511aa2c076bafccb2dc3517f393351ea64ea9d16c4d9e',
+    scallop: '0x797e61bd0a723db83d29869e9f44be5ae1705e62d26062f3c70451bcae1ba142',
+    suilend: '0xbe331379dd86bebb1773fc3b2f6d8fbd720fddf4c89a9d57c1b2e78ca3b570b6',
+    naviAdapter: '0x1662fc25e1e67528ab36543a22bc7630d82a427c2141029700bb9546d846fbfb',
+    samSui: '0xfbad9239d1d79756ffa90688821ee76af3c4156790b1c35d0cd0e24a28ee6c6d',
+    samUsdc: '0x180233369a6ab03c1853a6e1d30af3e1737d94e019e4c6336856c161dad0d36d',
   },
-  allowedVersions: '0x4ea97108edc363073708a70c3404737b187dc4cb939f30f9f1a6ef0261aeee07',
-  acl: '0x0895cdeaa479e1e35f5615fd7842db284f4f1e6d39ae510c34ec553e4a93a851',
-  admin: '0x82e1df3e3269f6125b900da672483fc4bee6b2bd4391653de8046c4d39cf0cec',
+  allowedVersions: '0x8f967c7083fe0af18c89a2ce57c9357ee08705103e82bde8ed56e2c73b78c326',
+  acl: '0x1fd175bb0dbb71282267703670080bf89f1e9f5b5e6600306db58921d8f1d2a6',
+  admin: '0x5c5ac8200d94877afbb6025771dd5ed545a9c7608b493d6eb86d132411589d84',
   suiSystemState: '0x0000000000000000000000000000000000000000000000000000000000000005',
   clock: '0x0000000000000000000000000000000000000000000000000000000000000006',
   vaults: [
@@ -197,20 +195,20 @@ export const MAINNET: SamConfig = {
       id: 'samSUI',
       symbol: 'samSUI',
       coinType: '0x2::sui::SUI',
-      samCoinType: '0x37ca5fb9d24ba06921533468356d2b31d453c77cc8c72e83cb506d8d8a02f565::samsuiv2::SAMSUIV2',
+      samCoinType: '0xfbad9239d1d79756ffa90688821ee76af3c4156790b1c35d0cd0e24a28ee6c6d::samsui::SAMSUI',
       decimals: 9,
       staked: true,
-      state: '0x51ea2e52100563b2eb43f66d87f36313f8534f276837f2dc78fedc048b82ae08',
-      coinMetadata: '0xcea491d6d2698c79fe2fa494b7db5ce9e7749a407415b63aa8ab56b9eb9b78ee',
+      state: '0x6863471f998075543818faa39a0fc99d1ecf5785eb042887dd0fe8bb242a5240',
+      coinMetadata: '0x3d289352436109b236ff898f51ecc2d7ec90dacf569a2c08f045cf75459ddd65',
       adapters: {
-        scallop: '0x723194e1afbed26fc148a22d7b7ee756316f08814f1d56e88a3a70fce9e9cad8',
-        navi: '0x6d74f8132a9ebbf8019485a6da17bb33073369a40ec0bc89a187b86f8ac2cd80',
+        scallop: '0xe4b323ac2efd0d528eb699ddc3c7c1a5d175bc03f273d22ad3b0cbfbab699818',
+        navi: '0xb32111292233c271e8e0aa342ac538036c3689495d7a04aff0f7d955c148efc0',
       },
       scallop: { poolType: '0x2::sui::SUI', market: SCALLOP_MARKET, version: SCALLOP_VERSION },
       suilendMarkets: [
         {
           id: 'main',
-          adapter: '0xd527bb58f7cf01f138d1005847883c16db1c0c00de55a271046d4b384cf667c3',
+          adapter: '0x2ad52eab8e6147afcdbe78080989a6e938e95081dd4c1427ef935e6e59277757',
           lendingMarket: SUILEND_MARKET,
           poolType: SUILEND_MAIN_POOL,
           reserveArrayIndex: 0,
@@ -234,21 +232,21 @@ export const MAINNET: SamConfig = {
       id: 'samUSDC',
       symbol: 'samUSDC',
       coinType: USDC_TYPE,
-      samCoinType: '0xb535492d6003dbb879fce215510e10ad01490432c25bb363d94ad24896667042::samusdcv2::SAMUSDCV2',
+      samCoinType: '0x180233369a6ab03c1853a6e1d30af3e1737d94e019e4c6336856c161dad0d36d::samusdc::SAMUSDC',
       decimals: 6,
       staked: false,
-      state: '0xa978948f30ffbcac403343c8fe80312d1fc3c0daac32196725e99b8bf9bcf07c',
+      state: '0xbe448e566d88cabc48a494a19f1b4baa454f5cbb26f6887ed380494455fab31a',
       // coin_registry Currency (shared) for the SamCoin.
-      coinMetadata: '0x6f2fb443e1664cce33416555204f43fd378971bcd7d4df1480458864b5eda175',
+      coinMetadata: '0xd6648a12f93277bc83dca578dece71319673d26b16de64c3ceb82bb5b07b1a0d',
       adapters: {
-        scallop: '0xc9b1fd6576144c8ca4e0e29b6f15350fc832e9a60812f174f4cce28122257a73',
-        navi: '0x2769b295dbecdd7abe2c47ee366afc6e8e4716136c52134f5b289e83c803676b',
+        scallop: '0x2cf8e97d415c0fa0c0028555b13de284df9d222f18e9b5537a626ae91875635c',
+        navi: '0x1bfafe47a3d49d11d490aaca2474f0c356e7ff28719b126d4df533b2651e7443',
       },
       scallop: { poolType: USDC_TYPE, market: SCALLOP_MARKET, version: SCALLOP_VERSION },
       suilendMarkets: [
         {
           id: 'main',
-          adapter: '0x295d6e16cd0a4b842bc4b509f7ef645628d64b25db92c6c9287def6441cd6b10',
+          adapter: '0x02d6aaf2dab889de9b4863253e9dbf4f54e761411868dc6afd716062d13a8b01',
           lendingMarket: SUILEND_MARKET,
           poolType: SUILEND_MAIN_POOL,
           reserveArrayIndex: 7,
@@ -258,7 +256,7 @@ export const MAINNET: SamConfig = {
         },
         {
           id: 'ember',
-          adapter: '0x1163d34ef931bd17f653a6e1a299440c34cb84b84e3a9e9c31f22dab850f0f31',
+          adapter: '0xc0b7b7d402ec9a6a57a47a595f490eef91261481fb499956da949fd910a3c571',
           lendingMarket: EMBER_MARKET,
           poolType: EMBER_POOL,
           reserveArrayIndex: 1,
@@ -268,7 +266,7 @@ export const MAINNET: SamConfig = {
         },
         {
           id: 'matrixdock',
-          adapter: '0x61ccc176130e4eca1515a89ff571fb1c41cfc097006e1eef8579b0e70cceda40',
+          adapter: '0xcf92b0c5131c7d2e0edbcdeeb1602b3e2919599c7dc86d9e1f8e912995e401b2',
           lendingMarket: MATRIXDOCK_MARKET,
           poolType: MATRIXDOCK_POOL,
           reserveArrayIndex: 1,

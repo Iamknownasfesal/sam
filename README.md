@@ -36,7 +36,7 @@ best risk-adjusted yield. The share price keeps rising as the vault earns; redee
 - **One token, many sources.** Each vault is backed by live positions across **Scallop + Suilend + NAVI**. Holders get a pro-rata claim on the whole pool.
 - **On-chain yield learning - no oracle.** APR is measured on-chain from realized position growth, not a trusted admin feed.
 - **Permissionless, optimal rebalancing.** Anyone can rebalance. Idle liquidity is deployed by `apr × available depth`, with a per-protocol exposure cap and an idle buffer for instant withdrawals.
-- **Reward harvesting.** Suilend's USDC reserve pays SpringSUI (`sSUI`) rewards - SAM claims them, redeems `sSUI → SUI` via SpringSUI, and swaps `SUI → USDC` via Cetus, compounding it back into the vault.
+- **Reward harvesting feeds routing.** Money-market reward emissions (SpringSUI `sSUI`, `BLUE`, `DEEP`, Volo `vSUI`) are claimed each cycle and swapped back to the vault's underlying via Cetus (LSTs redeemed to SUI first). The realized value compounds into the share price and is folded into each protocol's learned APR, so a higher-rewarding source attracts more liquidity.
 - **Always withdrawable.** Share-based accounting with an explicit rounding-drift cap keeps the vault fully redeemable down to the last unit.
 
 <div align="center">
@@ -58,7 +58,7 @@ flowchart LR
   A --> SC[Scallop]
   A --> SL[Suilend]
   A --> NV[NAVI]
-  SL -. sSUI rewards .-> RW[SpringSUI redeem → Cetus swap → USDC]
+  A -. reward emissions .-> RW[claim → Cetus swap → underlying]
   RW -->|compound| V
   K([Keeper / anyone]) -->|hourly permissionless rebalance| V
 ```
@@ -74,7 +74,8 @@ flowchart LR
 | Path | What |
 | --- | --- |
 | `packages/sam` | core vault: state, exchange rate, fees, registry, hot-potato requests, version gate |
-| `packages/adapters/scallop_suilend` | Scallop + Suilend adapters + Cetus reward route |
+| `packages/adapters/scallop` | Scallop adapter |
+| `packages/adapters/suilend` | Suilend adapter (main pool + isolated markets) + Cetus reward routes |
 | `packages/adapters/navi` | NAVI adapter (separate package - oracle-version isolation) |
 | `packages/adapters/apr` | shared on-chain APR learning |
 | `packages/libs/math`, `packages/libs/bps` | fixed-point and basis-point math |
@@ -108,11 +109,13 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 
 | Package | ID |
 | --- | --- |
-| sam (core) | `0x5d3c06b2eecc3f8646d97e61cf2cee826070ec164ec73604d5ab38e51cde7ee4` |
-| scallop / suilend adapter | `0xa29a3f7a386f50baff8cf5ea98434b062a989c002f1d41186059411f8d335643` |
-| navi adapter | `0x10a978aba7fa093bec1b435e2f34a447752ac77cf7ff4c87bc0d6553ba7adb27` |
-| samSUI vault | `0xa9274e31a8d5e1bb3b0d951c0dc34771bf619cf4b214ff39d95bad14fc6c37b0` |
-| samUSDC vault | `0x91fe043eb05a6ddf85a3af17bc8cbdf986f721df21b0ae4230a7b70e2dc9fe92` |
+| sam (core) | `0xcf5c0a46b9fbee0a0f46ae41b9c8305cb2075f105436aba49cce3ff6551f573b` |
+| apr | `0xd5366683e57f2cbb9ed511aa2c076bafccb2dc3517f393351ea64ea9d16c4d9e` |
+| scallop adapter | `0x797e61bd0a723db83d29869e9f44be5ae1705e62d26062f3c70451bcae1ba142` |
+| suilend adapter | `0xbe331379dd86bebb1773fc3b2f6d8fbd720fddf4c89a9d57c1b2e78ca3b570b6` |
+| navi adapter | `0x1662fc25e1e67528ab36543a22bc7630d82a427c2141029700bb9546d846fbfb` |
+| samSUI vault | `0x6863471f998075543818faa39a0fc99d1ecf5785eb042887dd0fe8bb242a5240` |
+| samUSDC vault | `0xbe448e566d88cabc48a494a19f1b4baa454f5cbb26f6887ed380494455fab31a` |
 
 See [`docs`-style notes below](#operations) for running the keeper, monitoring, and the upgrade cascade.
 

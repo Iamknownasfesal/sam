@@ -720,6 +720,13 @@ fun withdraw_staked_sui_amount<Pool, SamCoin>(
     // floor(sui_amount / ctoken_ratio) so the redeemed underlying is always <= sui_amount
     let c_token_amount = decimal::from(sui_amount).div(ctoken_ratio).floor();
 
+    // Clamp to the obligation's actual cToken balance so accumulated sub-cToken deposit dust can never make
+    // a full drain redeem more cTokens than are held (which would abort). The dust stays as protocol yield.
+    let deposited = lending_market
+        .obligation(self.obligation_owner_cap.obligation_id())
+        .deposited_ctoken_amount<Pool, SUI>();
+    let c_token_amount = if (c_token_amount > deposited) deposited else c_token_amount;
+
     if (c_token_amount == 0) {
         return balance::zero<SUI>()
     };
@@ -898,10 +905,17 @@ fun withdraw_sui_amount<Pool, CoinIn, SamCoin>(
 ): Balance<CoinIn> {
     let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
 
-    // floor(amount / ctoken_ratio) so the redeemed cTokens never exceed the requested underlying (and so
-    // never exceed the obligation's deposit). Rounding up here would over-redeem and underflow the
-    // obligation's ctoken balance whenever a withdraw fully drains this market.
+    // floor(amount / ctoken_ratio) so the redeemed cTokens never exceed the requested underlying.
     let c_token_amount = decimal::from(sui_amount).div(ctoken_ratio).floor();
+
+    // Clamp to the obligation's actual cToken balance. Each deposit mints floor(liquidity / ratio) cTokens
+    // while crediting the full liquidity to coin_in, so accumulated sub-cToken dust makes coin_in exceed
+    // the cToken-backed value; a full drain would otherwise redeem more cTokens than are held and abort.
+    // The unredeemable dust remains as protocol yield.
+    let deposited = lending_market
+        .obligation(self.obligation_owner_cap.obligation_id())
+        .deposited_ctoken_amount<Pool, CoinIn>();
+    let c_token_amount = if (c_token_amount > deposited) deposited else c_token_amount;
 
     withdraw_inner(
         self,
