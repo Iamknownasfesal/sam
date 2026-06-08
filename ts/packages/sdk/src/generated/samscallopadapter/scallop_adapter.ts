@@ -5,7 +5,7 @@ import { MoveTuple, MoveStruct, normalizeMoveArguments, type RawTransactionArgum
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
 import * as balance from './deps/sui/balance.js';
-const $moduleName = '@local-pkg/sam-adapters::scallop_adapter';
+const $moduleName = '@local-pkg/sam-scallop::scallop_adapter';
 export const ScallopWitness = new MoveTuple({ name: `${$moduleName}::ScallopWitness<phantom SamCoin>`, fields: [bcs.bool()] });
 export const ScallopAdapter = new MoveStruct({ name: `${$moduleName}::ScallopAdapter<phantom Pool, phantom CoinIn, phantom SamCoin>`, fields: {
         id: bcs.Address,
@@ -28,7 +28,7 @@ export interface NewOptions {
     ];
 }
 export function _new(options: NewOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null
     ] satisfies (string | null)[];
@@ -60,7 +60,7 @@ export interface UpdateAprOptions {
     ];
 }
 export function updateApr(options: UpdateAprOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null,
         'u256',
@@ -100,7 +100,7 @@ export interface WithdrawWdrOptions {
     ];
 }
 export function withdrawWdr(options: WithdrawWdrOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null,
         null,
@@ -144,7 +144,7 @@ export interface WithdrawRbrOptions {
     ];
 }
 export function withdrawRbr(options: WithdrawRbrOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null,
         null,
@@ -188,7 +188,7 @@ export interface AllocateToProtocolOptions {
     ];
 }
 export function allocateToProtocol(options: AllocateToProtocolOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null,
         null,
@@ -232,7 +232,7 @@ export interface ApproveProtocolRequestOptions {
     ];
 }
 export function approveProtocolRequest(options: ApproveProtocolRequestOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     const argumentsTypes = [
         null,
         null,
@@ -260,7 +260,7 @@ export interface WitnessTypeOptions {
     ];
 }
 export function witnessType(options: WitnessTypeOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-adapters';
+    const packageAddress = options.package ?? '@local-pkg/sam-scallop';
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'scallop_adapter',

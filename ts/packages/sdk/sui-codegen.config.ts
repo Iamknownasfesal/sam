@@ -11,8 +11,10 @@ const config = {
   prune: true,
   packages: [
     { package: '@local-pkg/sam', path: move('sam') },
-    { package: '@local-pkg/sam-single', path: move('single') },
-    { package: '@local-pkg/sam-adapters', path: move('adapters') },
+    { package: '@local-pkg/sam-apr', path: move('adapters/apr') },
+    { package: '@local-pkg/sam-scallop', path: move('adapters/scallop') },
+    { package: '@local-pkg/sam-suilend', path: move('adapters/suilend') },
+    { package: '@local-pkg/sam-navi', path: move('adapters/navi') },
   ],
 };
 

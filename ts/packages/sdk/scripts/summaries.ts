@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { $ } from 'bun';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const packages = ['sam', 'single', 'adapters'];
+const packages = ['sam', 'adapters/apr', 'adapters/scallop', 'adapters/suilend', 'adapters/navi'];
 
 for (const pkg of packages) {
   const dir = resolve(here, '../../../../packages', pkg);

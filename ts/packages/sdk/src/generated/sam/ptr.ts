@@ -11,12 +11,9 @@ import * as vec_set from './deps/sui/vec_set.js';
 const $moduleName = '@local-pkg/sam::ptr';
 export const ProtocolLiquidity = new MoveStruct({ name: `${$moduleName}::ProtocolLiquidity`, fields: {
         available: fixed18.Fixed18,
+        depth: fixed18.Fixed18,
         apr: fixed18.Fixed18,
         type_name: type_name.TypeName
-    } });
-export const ProtocolPoint = new MoveStruct({ name: `${$moduleName}::ProtocolPoint`, fields: {
-        apr: fixed18.Fixed18,
-        depth: fixed18.Fixed18
     } });
 export const ProtocolRequest = new MoveStruct({ name: `${$moduleName}::ProtocolRequest<phantom CoinIn>`, fields: {
         approvals: vec_map.VecMap(type_name.TypeName, ProtocolLiquidity),

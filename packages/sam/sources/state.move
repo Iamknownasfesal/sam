@@ -141,9 +141,10 @@ public fun rebalance<CoinIn, SamCoin>(
     state.rebalance(from_protocols, to_protocols, amounts, ctx)
 }
 
-/// Fully on-chain permissionless rebalance: distributes the idle balance across protocols
-/// proportional to score = apr x depth. Anyone may call it; the amounts are computed on-chain, so no
-/// single protocol can be over-allocated and no admin decides the split.
+/// Fully on-chain permissionless rebalance: distributes liquidity across protocols in proportion to
+/// learned APR, capped by a per-protocol exposure limit and by a fraction of each reserve's withdrawable
+/// depth. Anyone may call it; the amounts are computed on-chain, so no single protocol can be
+/// over-allocated and no admin decides the split.
 public fun rebalance_optimal<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: ProtocolRequest<CoinIn>,

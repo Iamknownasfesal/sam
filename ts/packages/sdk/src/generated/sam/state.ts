@@ -10,16 +10,16 @@ export const SAMState = new MoveStruct({ name: `${$moduleName}::SAMState<phantom
         id: bcs.Address
     } });
 export interface NewArguments {
-    coinMetadata: RawTransactionArgument<string>;
     treasuryCap: RawTransactionArgument<string>;
+    currency: RawTransactionArgument<string>;
     av: TransactionArgument;
     _: TransactionArgument;
 }
 export interface NewOptions {
     package?: string;
     arguments: NewArguments | [
-        coinMetadata: RawTransactionArgument<string>,
         treasuryCap: RawTransactionArgument<string>,
+        currency: RawTransactionArgument<string>,
         av: TransactionArgument,
         _: TransactionArgument
     ];
@@ -36,7 +36,7 @@ export function _new(options: NewOptions) {
         null,
         null
     ] satisfies (string | null)[];
-    const parameterNames = ["coinMetadata", "treasuryCap", "av", "_"];
+    const parameterNames = ["treasuryCap", "currency", "av", "_"];
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'state',
@@ -70,6 +70,7 @@ export function deposit(options: DepositOptions) {
         null,
         null,
         null,
+        '0x2::clock::Clock',
         null
     ] satisfies (string | null)[];
     const parameterNames = ["self", "coinIn", "protocolRequest", "av"];
@@ -77,6 +78,86 @@ export function deposit(options: DepositOptions) {
         package: packageAddress,
         module: 'state',
         function: 'deposit',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface AccrueIncentiveArguments {
+    self: RawTransactionArgument<string>;
+    av: TransactionArgument;
+}
+export interface AccrueIncentiveOptions {
+    package?: string;
+    arguments: AccrueIncentiveArguments | [
+        self: RawTransactionArgument<string>,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Vest the incentive that has accrued so far into the vault, lifting the share
+ * price for every holder. Permissionless; typically poked by the keeper each
+ * rebalance so the price reflects the stream to now.
+ */
+export function accrueIncentive(options: AccrueIncentiveOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        '0x2::clock::Clock',
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'accrue_incentive',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface DepositAndRebalanceArguments {
+    self: RawTransactionArgument<string>;
+    coinIn: RawTransactionArgument<string>;
+    protocolRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface DepositAndRebalanceOptions {
+    package?: string;
+    arguments: DepositAndRebalanceArguments | [
+        self: RawTransactionArgument<string>,
+        coinIn: RawTransactionArgument<string>,
+        protocolRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Deposit and immediately deploy the resulting idle balance across protocols using
+ * the SAME approval cycle (the protocol points recorded during
+ * `protocol_request`'s approval are reused). Returns the minted SamCoin plus the
+ * rebalance requests to route through the adapters' `allocate_to_protocol`, so a
+ * single deposit transaction leaves no idle funds sitting unproductive.
+ */
+export function depositAndRebalance(options: DepositAndRebalanceOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        '0x2::clock::Clock',
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "coinIn", "protocolRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'deposit_and_rebalance',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
@@ -106,6 +187,7 @@ export function withdraw(options: WithdrawOptions) {
         null,
         null,
         null,
+        '0x2::clock::Clock',
         null
     ] satisfies (string | null)[];
     const parameterNames = ["self", "samCoin", "protocolRequest", "av"];
@@ -162,51 +244,6 @@ export function rebalance(options: RebalanceOptions) {
         typeArguments: options.typeArguments
     });
 }
-export interface RecordPointArguments<Witness extends BcsType<any>> {
-    self: RawTransactionArgument<string>;
-    apr: TransactionArgument;
-    depth: TransactionArgument;
-    _: RawTransactionArgument<Witness>;
-    av: TransactionArgument;
-}
-export interface RecordPointOptions<Witness extends BcsType<any>> {
-    package?: string;
-    arguments: RecordPointArguments<Witness> | [
-        self: RawTransactionArgument<string>,
-        apr: TransactionArgument,
-        depth: TransactionArgument,
-        _: RawTransactionArgument<Witness>,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string,
-        string
-    ];
-}
-/**
- * Called by a protocol's adapter (authenticated by its `Witness`) to record its
- * current learned APR and liquidity depth, which `rebalance_optimal` uses to score
- * allocations.
- */
-export function recordPoint<Witness extends BcsType<any>>(options: RecordPointOptions<Witness>) {
-    const packageAddress = options.package ?? '@local-pkg/sam';
-    const argumentsTypes = [
-        null,
-        null,
-        null,
-        `${options.typeArguments[2]}`,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "apr", "depth", "_", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'state',
-        function: 'record_point',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
 export interface RebalanceOptimalArguments {
     self: RawTransactionArgument<string>;
     protocolRequest: TransactionArgument;
@@ -225,8 +262,9 @@ export interface RebalanceOptimalOptions {
     ];
 }
 /**
- * Fully on-chain permissionless rebalance: distributes the idle balance across
- * protocols proportional to score = apr x depth. Anyone may call it; the amounts
+ * Fully on-chain permissionless rebalance: distributes liquidity across protocols
+ * in proportion to learned APR, capped by a per-protocol exposure limit and by a
+ * fraction of each reserve's withdrawable depth. Anyone may call it; the amounts
  * are computed on-chain, so no single protocol can be over-allocated and no admin
  * decides the split.
  */
@@ -242,6 +280,52 @@ export function rebalanceOptimal(options: RebalanceOptimalOptions) {
         package: packageAddress,
         module: 'state',
         function: 'rebalance_optimal',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface AddIncentiveArguments {
+    self: RawTransactionArgument<string>;
+    incentive: RawTransactionArgument<string>;
+    durationMs: RawTransactionArgument<number | bigint>;
+    av: TransactionArgument;
+    _: TransactionArgument;
+}
+export interface AddIncentiveOptions {
+    package?: string;
+    arguments: AddIncentiveArguments | [
+        self: RawTransactionArgument<string>,
+        incentive: RawTransactionArgument<string>,
+        durationMs: RawTransactionArgument<number | bigint>,
+        av: TransactionArgument,
+        _: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Fund an incentive in the vault's own `CoinIn` that vests linearly over
+ * `duration_ms`. Mints no shares; as it vests it lifts the share price for every
+ * holder. `incentive` is the coin to vest; admin-gated so the vesting rate cannot
+ * be diluted by a dust top-up. `duration_ms = 0` vests immediately.
+ */
+export function addIncentive(options: AddIncentiveOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        null,
+        'u64',
+        '0x2::clock::Clock',
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "incentive", "durationMs", "av", "_"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'add_incentive',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
@@ -424,6 +508,81 @@ export function registerProtocol(options: RegisterProtocolOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface SetAllocationConfigArguments {
+    self: RawTransactionArgument<string>;
+    idleBufferBps: RawTransactionArgument<number | bigint>;
+    maxExposureBps: RawTransactionArgument<number | bigint>;
+    maxDepthBps: RawTransactionArgument<number | bigint>;
+    av: TransactionArgument;
+    _: TransactionArgument;
+}
+export interface SetAllocationConfigOptions {
+    package?: string;
+    arguments: SetAllocationConfigArguments | [
+        self: RawTransactionArgument<string>,
+        idleBufferBps: RawTransactionArgument<number | bigint>,
+        maxExposureBps: RawTransactionArgument<number | bigint>,
+        maxDepthBps: RawTransactionArgument<number | bigint>,
+        av: TransactionArgument,
+        _: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Admin: configure the allocator. `idle_buffer_bps` = fraction of the vault kept
+ * idle for instant withdrawals; `max_exposure_bps` = max share of a single
+ * rebalance into one protocol; `max_depth_bps` = max share of a reserve's
+ * withdrawable liquidity a protocol's target may occupy. All in bps.
+ */
+export function setAllocationConfig(options: SetAllocationConfigOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        'u64',
+        'u64',
+        'u64',
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "idleBufferBps", "maxExposureBps", "maxDepthBps", "av", "_"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'set_allocation_config',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface AllocationConfigArguments {
+    self: RawTransactionArgument<string>;
+}
+export interface AllocationConfigOptions {
+    package?: string;
+    arguments: AllocationConfigArguments | [
+        self: RawTransactionArgument<string>
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+export function allocationConfig(options: AllocationConfigOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'allocation_config',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface UnregisterProtocolArguments {
     self: RawTransactionArgument<string>;
     av: TransactionArgument;
@@ -491,6 +650,42 @@ export function withdrawFees(options: WithdrawFeesOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface RefreshMetadataArguments {
+    self: RawTransactionArgument<string>;
+    currency: RawTransactionArgument<string>;
+    av: TransactionArgument;
+    _: TransactionArgument;
+}
+export interface RefreshMetadataOptions {
+    package?: string;
+    arguments: RefreshMetadataArguments | [
+        self: RawTransactionArgument<string>,
+        currency: RawTransactionArgument<string>,
+        av: TransactionArgument,
+        _: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+export function refreshMetadata(options: RefreshMetadataOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "currency", "av", "_"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'refresh_metadata',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface NewProtocolRequestArguments {
     _: RawTransactionArgument<string>;
     av: TransactionArgument;
@@ -525,6 +720,7 @@ export interface ApproveProtocolRequestArguments<Witness extends BcsType<any>> {
     self: RawTransactionArgument<string>;
     protocolRequest: TransactionArgument;
     available: TransactionArgument;
+    depth: TransactionArgument;
     apr: TransactionArgument;
     earnings: TransactionArgument;
     witness: RawTransactionArgument<Witness>;
@@ -536,6 +732,7 @@ export interface ApproveProtocolRequestOptions<Witness extends BcsType<any>> {
         self: RawTransactionArgument<string>,
         protocolRequest: TransactionArgument,
         available: TransactionArgument,
+        depth: TransactionArgument,
         apr: TransactionArgument,
         earnings: TransactionArgument,
         witness: RawTransactionArgument<Witness>,
@@ -555,10 +752,11 @@ export function approveProtocolRequest<Witness extends BcsType<any>>(options: Ap
         null,
         null,
         null,
+        null,
         `${options.typeArguments[2]}`,
         null
     ] satisfies (string | null)[];
-    const parameterNames = ["self", "protocolRequest", "available", "apr", "earnings", "witness", "av"];
+    const parameterNames = ["self", "protocolRequest", "available", "depth", "apr", "earnings", "witness", "av"];
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'state',
@@ -706,6 +904,45 @@ export function reclaimFromProtocol(options: ReclaimFromProtocolOptions) {
         package: packageAddress,
         module: 'state',
         function: 'reclaim_from_protocol',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface ReclaimRequestsArguments {
+    self: RawTransactionArgument<string>;
+    rebalanceRequests: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface ReclaimRequestsOptions {
+    package?: string;
+    arguments: ReclaimRequestsArguments | [
+        self: RawTransactionArgument<string>,
+        rebalanceRequests: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Consume a vector of already-filled reclaim requests (to = idle), crediting each
+ * to the idle balance. The terminal step of a rebalance: after the adapters have
+ * filled the from-side and `allocate_to_protocol` has consumed every
+ * protocol-bound request, only idle-bound reclaims remain.
+ */
+export function reclaimRequests(options: ReclaimRequestsOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        'vector<null>',
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "rebalanceRequests", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'state',
+        function: 'reclaim_requests',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
