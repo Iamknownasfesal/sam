@@ -35,7 +35,7 @@ best risk-adjusted yield. The share price keeps rising as the vault earns; redee
 
 - **One token, many sources.** Each vault is backed by live positions across **Scallop + Suilend + NAVI**. Holders get a pro-rata claim on the whole pool.
 - **On-chain yield learning - no oracle.** APR is measured on-chain from realized position growth, not a trusted admin feed.
-- **Permissionless, optimal rebalancing.** Anyone can rebalance. Idle liquidity is deployed by `apr × available depth`, with a per-protocol exposure cap and an idle buffer for instant withdrawals.
+- **Permissionless, optimal rebalancing.** Anyone can rebalance. Liquidity is allocated in proportion to each protocol's learned APR, capped both by a per-protocol exposure limit and by a fraction of that market's available (unborrowed) liquidity, with an idle buffer kept for instant withdrawals.
 - **Reward harvesting feeds routing.** Money-market reward emissions (SpringSUI `sSUI`, `BLUE`, `DEEP`, Volo `vSUI`) are claimed each cycle and swapped back to the vault's underlying via Cetus (LSTs redeemed to SUI first). The realized value compounds into the share price and is folded into each protocol's learned APR, so a higher-rewarding source attracts more liquidity.
 - **Always withdrawable.** Share-based accounting with an explicit rounding-drift cap keeps the vault fully redeemable down to the last unit.
 
@@ -54,7 +54,7 @@ best risk-adjusted yield. The share price keeps rising as the vault earns; redee
 flowchart LR
   U([User]) -->|deposit SUI / USDC| V[samSUI · samUSDC vault]
   V -->|mint shares| U
-  V -->|allocate by apr × depth| A{{Adapters}}
+  V -->|allocate by APR, capped by depth| A{{Adapters}}
   A --> SC[Scallop]
   A --> SL[Suilend]
   A --> NV[NAVI]
@@ -109,13 +109,13 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 
 | Package | ID |
 | --- | --- |
-| sam (core) | `0xcf5c0a46b9fbee0a0f46ae41b9c8305cb2075f105436aba49cce3ff6551f573b` |
-| apr | `0xd5366683e57f2cbb9ed511aa2c076bafccb2dc3517f393351ea64ea9d16c4d9e` |
-| scallop adapter | `0x797e61bd0a723db83d29869e9f44be5ae1705e62d26062f3c70451bcae1ba142` |
-| suilend adapter | `0xbe331379dd86bebb1773fc3b2f6d8fbd720fddf4c89a9d57c1b2e78ca3b570b6` |
-| navi adapter | `0x1662fc25e1e67528ab36543a22bc7630d82a427c2141029700bb9546d846fbfb` |
-| samSUI vault | `0x6863471f998075543818faa39a0fc99d1ecf5785eb042887dd0fe8bb242a5240` |
-| samUSDC vault | `0xbe448e566d88cabc48a494a19f1b4baa454f5cbb26f6887ed380494455fab31a` |
+| sam (core) | `0x1c75369933aeeb5db04275bca36935a819deba86eb5522ed8b98029367c842a7` |
+| apr | `0x96576e78a3c782f0128b5c6f0d759f1540e67292c24a9350ec097f3544efde06` |
+| scallop adapter | `0xceeda7bb8f6c3b4ac2a71b7367da7119815819f46349a5bc1743eeff2469897d` |
+| suilend adapter | `0x0877bfea372aec2a4f2373de24e1d4ac08432d616a740e5dfe0f40b0215b3c77` |
+| navi adapter | `0x0cffe8d87f71c32c9d81551156703de715ceac1e5ac22de50fa91d989f1178d6` |
+| samSUI vault | `0x639e5cd6ccfdcbd892e1db2e7163e6e567a112fba848b6a34c78920ee71c4bee` |
+| samUSDC vault | `0x2f461b309d0be1cda0663e491d3f56b6c6b11908584b34a881edad9c60fc803c` |
 
 See [`docs`-style notes below](#operations) for running the keeper, monitoring, and the upgrade cascade.
 

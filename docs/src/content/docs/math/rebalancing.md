@@ -45,14 +45,30 @@ $$
 
 (If no protocol has learned an APR yet, the pool is split evenly instead.)
 
-Each target is then capped for diversification, so no single protocol can take more than a fixed
-share of the pool:
+That APR-weighted want is then capped two ways:
+
+* **Exposure cap** so no single protocol takes more than a fixed share of the pool:
 
 $$
 \text{max\_per} = \text{pool} \cdot \frac{\text{max\_exposure\_bps}}{10{,}000}
-\quad(\text{default } 70\%),
-\qquad
-\text{target}_i = \min(\text{want}_i,\ \text{max\_per})
+\quad(\text{default } 70\%)
+$$
+
+* **Depth cap** so a protocol never receives more than a fraction of its reserve's currently
+  withdrawable cash. Here `depthᵢ` is the reserve's **available (unborrowed) liquidity** (total
+  supplied minus total borrowed), so this keeps the vault inside the market's exit capacity. It never
+  becomes a position it could not later withdraw, and if a reserve's available cash shrinks the cap
+  shrinks with it, pulling the vault back on the next rebalance.
+
+$$
+\text{depth\_cap}_i = \text{depth}_i \cdot \frac{\text{max\_depth\_bps}}{10{,}000}
+\quad(\text{default } 50\%)
+$$
+
+The final target is the smallest of the three:
+
+$$
+\text{target}_i = \min(\text{want}_i,\ \text{max\_per},\ \text{depth\_cap}_i)
 $$
 
 A protocol holding more than its target has **releasable supply** `supplyᵢ = max(0, currentᵢ −
@@ -81,8 +97,10 @@ Two protocols, `5%` idle buffer, `70%` exposure cap, a pool of `1_000`:
 
 * Protocol A APR `4%`, Protocol B APR `12%`.
 * Weights: A = `4/16 = 25%`, B = `12/16 = 75%`.
-* Raw targets: A = `250`, B = `750`. The cap is `700`, so B is capped: target B = `700`,
+* Raw targets: A = `250`, B = `750`. The exposure cap is `700`, so B is capped: target B = `700`,
   target A = `250`. (The remainder stays available and is handled on the next tick.)
+* If B's reserve only held, say, `1_200` of withdrawable cash, its **depth cap** (`50% × 1_200 =
+  600`) would bind first and lower target B to `600`, leaving the rest in idle or A.
 * SAM deploys idle and/or moves funds so A holds ~`250` and B holds ~`700`.
 
 If B later harvests a reward that lifts its measured APR, its weight rises, its target rises to the
