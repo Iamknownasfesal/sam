@@ -39,14 +39,29 @@ export default defineConfig({
       expressiveCode: { themes: ['github-light-default', 'github-dark-default'] },
       sidebar: [
         {
-          label: 'Overview',
+          label: 'Getting started',
           items: [
             { label: 'Introduction', link: '/' },
-            { label: 'How it works', link: '/how-it-works/' },
+            { label: 'Depositing', link: '/getting-started/deposit/' },
+            { label: 'Withdrawing', link: '/getting-started/withdraw/' },
+            { label: 'Fees and yield', link: '/getting-started/yield/' },
+            { label: 'Risks and safety', link: '/getting-started/risks/' },
+            { label: 'FAQ', link: '/getting-started/faq/' },
           ],
         },
         {
-          label: 'Math',
+          label: 'How it works',
+          items: [
+            { label: 'Overview', link: '/how-it-works/overview/' },
+            { label: 'Vaults and share tokens', link: '/how-it-works/vaults/' },
+            { label: 'Where your funds go', link: '/how-it-works/where-funds-go/' },
+            { label: 'Earning yield', link: '/how-it-works/earning/' },
+            { label: 'Rebalancing', link: '/how-it-works/rebalancing/' },
+            { label: 'Staying liquid', link: '/how-it-works/liquidity/' },
+          ],
+        },
+        {
+          label: 'The math',
           items: [
             { label: 'Shares and the exchange rate', link: '/math/exchange-rate/' },
             { label: 'Fees', link: '/math/fees/' },
@@ -58,6 +73,7 @@ export default defineConfig({
           ],
         },
       ],
+
     }),
   ],
 });

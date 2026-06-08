@@ -1,49 +1,43 @@
 ---
 title: Introduction
-description: What SAM is, how it prices your shares, and how it earns.
+description: What SAM is, how it earns for you, and how to use it.
 ---
 
-SAM is a yield vault for Sui. You deposit **SUI** or **USDC** and receive a yield-bearing share
-token, **`samSUI`** or **`samUSDC`**. Behind that token, SAM spreads your deposit across several
-money markets (Scallop, Suilend, NAVI) and continuously moves liquidity toward the best yield. The
-share price only ever rises as the vault earns; you can redeem any time for principal plus accrued
-yield.
+SAM is a yield vault for the Sui network. You put in **SUI** or **USDC**, and SAM puts it to work
+across the best lending markets on Sui so it earns yield for you, automatically. You can take your
+money out whenever you want.
 
-These docs explain, in plain terms and with the exact formulas, what SAM does with your deposit and
-how the numbers work: how shares are priced, what fees you pay, how each protocol's yield is
-measured on-chain, how funds are allocated, and how withdrawals are served.
+You don't have to pick protocols, chase rates, or move funds around. You hold a single token and
+SAM does the rest.
 
-## Mental model in one paragraph
+## In 30 seconds
 
-A vault holds a single pool of one coin. Part of that pool is **idle** (liquid, ready for instant
-withdrawals) and part is **deployed** across lending protocols. The vault tracks the pool's total
-value as a number, `total_coin_in`, alongside the total number of shares in circulation. The price
-of one share is just:
+1. **Deposit** SUI or USDC into a vault.
+2. You receive a **share token** back: `samSUI` or `samUSDC`.
+3. That token quietly grows in value as the vault earns.
+4. **Redeem** it any time to get your original deposit plus the yield it earned.
 
-$$
-\text{price} = \frac{\text{total\_coin\_in}}{\text{shares}}
-$$
+That's the whole idea. There are no lock-ups, no staking periods, and no manual claiming.
 
-Deposits mint shares at that price, withdrawals burn shares at that price, and **yield raises
-`total_coin_in` without minting new shares**, so every existing share becomes worth more. That is
-the whole engine; the rest of these pages fill in the details.
+## Why use it
 
-:::note
-The vault never values itself by looking at a raw wallet balance, value is **tracked** as it flows
-in and out. This is why simply sending tokens to the vault does nothing to the share price, and why
-your shares are always backed by real assets.
+- **One token, many sources.** Your deposit is spread across several lending markets (Scallop,
+  Suilend, NAVI) at once, so you are not betting on a single venue.
+- **Always chasing the best yield.** SAM continuously measures where the real returns are and shifts
+  liquidity toward them.
+- **Always liquid.** A slice of every vault is kept ready so everyday withdrawals are instant.
+- **You stay in control.** Your funds are never held by a person. They sit in audited money markets,
+  tracked by the vault, and only you can redeem your shares.
+
+:::caution
+SAM is experimental and unaudited, running on Sui mainnet as a public test. Smart contracts can have
+bugs, and SAM routes through third-party protocols whose risks you also take on. **Only deposit what
+you can afford to lose.** See [Risks and safety](/getting-started/risks/).
 :::
 
-## Units you will see
+## Where to go next
 
-- **Base units.** Coin amounts are whole numbers in the coin's smallest unit. `samSUI`/SUI use
-  9 decimals (so `1 SUI = 1_000_000_000`); `samUSDC`/USDC use 6 (so `1 USDC = 1_000_000`).
-- **APR (Fixed18).** Yields are shown in a fixed-point format where `1e18` means `100%`. So
-  `5e16` is `5%`.
-- **Basis points (bps).** Fees use bps, where `10_000 bps = 100%` and `1 bps = 0.01%`.
-
-## Start here
-
-- [How it works](/how-it-works/) is the full deposit, deploy, earn, rebalance, and withdraw lifecycle.
-- [Shares and the exchange rate](/math/exchange-rate/) shows how your share price is calculated.
-- [How yield is measured](/math/apr/) covers the on-chain, oracle-free APR engine.
+- New here? Start with **[How to deposit](/getting-started/deposit/)** and
+  **[How to withdraw](/getting-started/withdraw/)**.
+- Curious how your money actually earns? Read **[How it works](/how-it-works/overview/)**.
+- Want the exact formulas? Every number is spelled out in **[The math](/math/exchange-rate/)**.
