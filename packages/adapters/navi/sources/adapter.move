@@ -308,7 +308,7 @@ public fun begin_approve<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
 ): RewardHarvest<CoinIn> {
     let earnings = redeem_growth(self, clock, oracle, storage, pool, incentive_v2, incentive_v3);
-    self.snapshot(state, storage, earnings)
+    self.snapshot(state, storage, pool, earnings)
 }
 
 // === Staked pool (SUI) variants ===
@@ -425,7 +425,7 @@ public fun begin_approve_sui<CoinIn, SamCoin>(
         system_state,
         ctx,
     );
-    self.snapshot(state, storage, earnings)
+    self.snapshot(state, storage, pool, earnings)
 }
 
 // === Reward harvesting ===
@@ -485,13 +485,13 @@ public fun end_approve<CoinIn, SamCoin>(
     state.approve_protocol_request(
         protocol_request,
         available,
+        depth,
         total_apr,
         earnings,
         NaviWitness<SamCoin>(),
         av,
         ctx,
     );
-    state.record_point(total_apr, depth, NaviWitness<SamCoin>(), av);
 }
 
 public fun witness_type<SamCoin>(): TypeName {
@@ -506,13 +506,18 @@ fun snapshot<CoinIn, SamCoin>(
     self: &NaviAdapter<CoinIn, SamCoin>,
     state: &SAMState<CoinIn, SamCoin>,
     storage: &mut Storage,
+    pool: &Pool<CoinIn>,
     earnings: Balance<CoinIn>,
 ): RewardHarvest<CoinIn> {
     let decimals = state.decimals();
+    // The reserve's withdrawable cash (supplied - borrowed). `available` is our position capped by it, so
+    // a withdraw is never sized beyond what NAVI can return; `depth` is the cash itself, the cap basis.
+    let cash = self.reserve_cash(storage, pool);
+    let available = if (self.coin_in < cash) self.coin_in else cash;
     RewardHarvest {
         earnings,
-        available: self.get_available_liquidity(decimals),
-        depth: self.reserve_depth(storage, decimals),
+        available: fixed18::u64_to_fixed18(available, decimals),
+        depth: fixed18::u64_to_fixed18(cash, decimals),
         apr: self.get_apr(),
     }
 }
@@ -758,25 +763,20 @@ fun get_apr<CoinIn, SamCoin>(self: &NaviAdapter<CoinIn, SamCoin>): Fixed18 {
     fixed18::from_raw_u256(self.apr)
 }
 
-/// Withdrawable liquidity is capped at the tracked principal: the position's value sits at `coin_in`
-/// after each harvest, and NAVI's reserve cash always covers it.
-fun get_available_liquidity<CoinIn, SamCoin>(
-    self: &NaviAdapter<CoinIn, SamCoin>,
-    decimals: u8,
-): Fixed18 {
-    fixed18::u64_to_fixed18(self.coin_in, decimals)
-}
-
-/// Reserve depth = NAVI's total supplied underlying for this asset (used only as a routing cap).
-fun reserve_depth<CoinIn, SamCoin>(
+/// The reserve's currently-withdrawable cash for this asset, in the coin's native units: total supplied
+/// minus total borrowed. This bounds both what a withdraw can pull (so it never aborts) and how large a
+/// share of the market a rebalance may target.
+fun reserve_cash<CoinIn, SamCoin>(
     self: &NaviAdapter<CoinIn, SamCoin>,
     storage: &mut Storage,
-    decimals: u8,
-): Fixed18 {
-    let (total_scaled, _) = storage::get_total_supply(storage, self.asset);
-    let (supply_index, _) = storage::get_index(storage, self.asset);
-    let total_underlying = ray_mul(total_scaled, supply_index) as u64;
-    fixed18::u64_to_fixed18(total_underlying, decimals)
+    pool: &Pool<CoinIn>,
+): u64 {
+    let (supply_scaled, borrow_scaled) = storage::get_total_supply(storage, self.asset);
+    let (supply_index, borrow_index) = storage::get_index(storage, self.asset);
+    let supplied = ray_mul(supply_scaled, supply_index) as u64;
+    let borrowed = ray_mul(borrow_scaled, borrow_index) as u64;
+    let cash = if (supplied > borrowed) supplied - borrowed else 0;
+    pool::unnormal_amount(pool, cash)
 }
 
 /// NAVI's `ray_mul`: round-half-up fixed-point multiply at RAY (1e27) scale.

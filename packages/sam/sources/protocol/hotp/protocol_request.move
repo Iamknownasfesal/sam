@@ -10,29 +10,14 @@ use sui::{balance::{Self, Balance}, vec_map::{Self, VecMap}, vec_set::{Self, Vec
 
 // === Structs ===
 
+/// One protocol's allocation signals for a single approval cycle: its withdrawable `available`
+/// liquidity, the reserve's total `depth` (used to cap how large a share of a market we take), and
+/// its learned `apr`.
 public struct ProtocolLiquidity has copy, drop {
     available: Fixed18,
+    depth: Fixed18,
     apr: Fixed18,
     type_name: TypeName,
-}
-
-/// A protocol's allocation signals for permissionless auto-rebalancing: its learned APR and its
-/// available liquidity depth. Stored fresh on the state each time a protocol is approved.
-public struct ProtocolPoint has copy, drop, store {
-    apr: Fixed18,
-    depth: Fixed18,
-}
-
-public(package) fun new_point(apr: Fixed18, depth: Fixed18): ProtocolPoint {
-    ProtocolPoint { apr, depth }
-}
-
-public(package) fun point_apr(point: &ProtocolPoint): Fixed18 {
-    point.apr
-}
-
-public(package) fun point_depth(point: &ProtocolPoint): Fixed18 {
-    point.depth
 }
 
 public struct ProtocolRequest<phantom CoinIn> {
@@ -76,6 +61,7 @@ public(package) fun approve_request<CoinIn, ProtocolWitness: drop>(
     request: &mut ProtocolRequest<CoinIn>,
     _: ProtocolWitness,
     available: Fixed18,
+    depth: Fixed18,
     apr: Fixed18,
     earnings: Balance<CoinIn>,
 ) {
@@ -90,6 +76,7 @@ public(package) fun approve_request<CoinIn, ProtocolWitness: drop>(
             type_name::with_defining_ids<ProtocolWitness>(),
             ProtocolLiquidity {
                 available,
+                depth,
                 apr,
                 type_name: type_name::with_defining_ids<ProtocolWitness>(),
             },
@@ -104,9 +91,16 @@ public(package) fun consume<CoinIn>(
 ): (Balance<CoinIn>, vector<ProtocolLiquidity>) {
     let ProtocolRequest { approvals, earnings } = request;
 
-    assert!(approvals.keys() == registry.protocols.keys(), errors::protocol_approvals_mismatch!());
+    // Set equality, order-insensitive: equal counts plus every approval being a registered protocol
+    // proves the approvals exactly match the registry (approvals are unique and each was checked at
+    // approve time, so no extras or duplicates are possible). Comparing the key vectors directly would
+    // be order-sensitive, so an unregister + re-register that reorders the registry would brick every
+    // deposit/withdraw/rebalance until the SDK's approval order was changed to match. Downstream
+    // consumers match each liquidity row by its own witness type, so order does not matter here.
+    assert!(approvals.length() == registry.protocols.length(), errors::protocol_approvals_mismatch!());
 
-    let (_, values) = approvals.into_keys_values();
+    let (keys, values) = approvals.into_keys_values();
+    keys.do_ref!(|key| assert!(registry.protocols.contains(key), errors::protocol_approvals_mismatch!()));
 
     (earnings, values)
 }
@@ -123,6 +117,10 @@ public(package) fun contains_type_name(registry: &ProtocolRegistry, type_name: T
 
 public(package) fun available_liquidity(liquidity: &ProtocolLiquidity): Fixed18 {
     liquidity.available
+}
+
+public(package) fun depth(liquidity: &ProtocolLiquidity): Fixed18 {
+    liquidity.depth
 }
 
 public(package) fun witness_type_name(liquidity: &ProtocolLiquidity): TypeName {

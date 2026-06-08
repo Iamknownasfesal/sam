@@ -384,13 +384,13 @@ public fun end_approve<Pool, CoinIn, SamCoin>(
     state.approve_protocol_request(
         protocol_request,
         available,
+        depth,
         total_apr,
         earnings,
         SuilendWitness<Pool, SamCoin>(),
         av,
         ctx,
     );
-    state.record_point(total_apr, depth, SuilendWitness<Pool, SamCoin>(), av);
 }
 
 /// Exact-in swap of the whole of `input` from A to B on `pool` (a2b). Returns the B output; any A not

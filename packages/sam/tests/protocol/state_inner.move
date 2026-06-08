@@ -111,6 +111,7 @@ fun test_idle_withdraw_from_protocol() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -119,6 +120,7 @@ fun test_idle_withdraw_from_protocol() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -231,10 +233,167 @@ macro fun deployed_then_optimal(
     // Approve both protocols with the test APRs and their current deployed amounts.
     let mut ptr = ptr::request<BTC>();
     let registry = state.mut_registry();
-    registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, $apr_a, balance::zero());
-    registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, $apr_b, balance::zero());
+    registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), $apr_a, balance::zero());
+    registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), $apr_b, balance::zero());
     let liquidity = state.consume_protocol_earnings(ptr);
     state.rebalance_optimal(&liquidity, scenario.ctx())
+}
+
+// Same as `deployed_then_optimal` but with explicit per-protocol reserve `depth` so tests can exercise
+// the depth cap (target <= max_depth_bps * depth). The default `max_depth_bps` is 50%.
+macro fun deployed_then_optimal_depth(
+    $state: &mut SamStateV1<BTC, SAM_BTC>,
+    $a_adapter: &mut ProtocolAAdapter,
+    $b_adapter: &mut ProtocolBAdapter,
+    $scenario: &mut Scenario,
+    $deposit: u64,
+    $a: u64,
+    $b: u64,
+    $apr_a: Fixed18,
+    $apr_b: Fixed18,
+    $depth_a: Fixed18,
+    $depth_b: Fixed18,
+): vector<sam::rbr::RebalanceRequest<BTC>> {
+    let state = $state;
+    let a_adapter = $a_adapter;
+    let b_adapter = $b_adapter;
+    let scenario = $scenario;
+
+    let sam_coin = state.deposit(coin::mint_for_testing($deposit, scenario.ctx()), scenario.ctx());
+    sam_coin.burn_for_testing();
+
+    if ($a + $b > 0) {
+        let from = vector[option::none(), option::none()];
+        let to = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut deploy = state.rebalance(from, to, vector[$a, $b], scenario.ctx());
+        let bal_b = state.allocate_to_protocol(deploy.pop_back(), ProtocolB {});
+        let bal_a = state.allocate_to_protocol(deploy.pop_back(), ProtocolA {});
+        a_adapter.available = a_adapter.available.add(fixed18::u64_to_fixed18($a, 9));
+        b_adapter.available = b_adapter.available.add(fixed18::u64_to_fixed18($b, 9));
+        a_adapter.balance.join(bal_a);
+        b_adapter.balance.join(bal_b);
+        deploy.destroy_empty();
+    };
+
+    let mut ptr = ptr::request<BTC>();
+    let registry = state.mut_registry();
+    registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, $depth_a, $apr_a, balance::zero());
+    registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, $depth_b, $apr_b, balance::zero());
+    let liquidity = state.consume_protocol_earnings(ptr);
+    state.rebalance_optimal(&liquidity, scenario.ctx())
+}
+
+#[test]
+// Depth cap binds: A has the higher APR but a shallow reserve, so its target is capped at
+// max_depth_bps (50%) of its depth, below both its APR-weighted want and the exposure cap.
+fun test_rebalance_optimal_depth_cap_binds() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal_depth!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 0, 0,
+            fixed18::u64_to_fixed18(3, 0), // A apr 3 (higher)
+            fixed18::u64_to_fixed18(1, 0), // B apr 1
+            fixed18::u64_to_fixed18(200_000_000, 9), // A depth -> cap 100M
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9), // B depth huge (uncapped)
+        );
+
+        assert_eq!(requests.length(), 2);
+        let mut req_b = requests.pop_back();
+        let mut req_a = requests.pop_back();
+        requests.destroy_empty();
+
+        // A is capped at 50% of its 200M depth = 100M (vs ~712.5M want and the 665M exposure cap).
+        assert_eq!(*req_a.to_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
+        assert_eq!(req_a.amount(), 100_000_000);
+        // B is uncapped: ~1/4 weight of the 950M pool.
+        assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
+        assert_eq!(req_b.amount() > 237_000_000 && req_b.amount() <= 238_000_000, true);
+
+        state.allocate_to_protocol(req_a, ProtocolA {}).destroy_for_testing();
+        state.allocate_to_protocol(req_b, ProtocolB {}).destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// A reserve reporting zero withdrawable cash gets no allocation, even with the higher APR: its depth
+// cap is zero. B still takes only its APR-weighted share; the rest stays idle.
+fun test_rebalance_optimal_zero_depth_skips_protocol() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal_depth!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 0, 0,
+            fixed18::u64_to_fixed18(3, 0), // A apr 3 (higher)
+            fixed18::u64_to_fixed18(1, 0), // B apr 1
+            fixed18::zero(), // A depth 0 -> cap 0 -> skipped
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9), // B depth huge
+        );
+
+        // Only B is funded; A is skipped entirely.
+        assert_eq!(requests.length(), 1);
+        let req_b = requests.pop_back();
+        requests.destroy_empty();
+        assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
+
+        state.allocate_to_protocol(req_b, ProtocolB {}).destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// A is deployed well above its depth cap (its reserve cash shrank), so the cap turns A into an
+// over-target source: the rebalance moves A's excess toward B's deficit, divesting the over-deep
+// position rather than adding to it.
+fun test_rebalance_optimal_depth_cap_divests_over_deep() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal_depth!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 600_000_000, 1_000_000,
+            fixed18::u64_to_fixed18(1, 0), // A apr 1 (low)
+            fixed18::u64_to_fixed18(3, 0), // B apr 3 (high -> under target)
+            fixed18::u64_to_fixed18(200_000_000, 9), // A depth -> cap 100M (A holds 600M, over)
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9), // B depth huge
+        );
+
+        let mut saw_move_from_a = false;
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            if (
+                req.from_witness().is_some()
+                && *req.from_witness().borrow() == type_name::with_defining_ids<ProtocolA>()
+            ) {
+                saw_move_from_a = true;
+                let amt = req.amount();
+                req.fill(a_adapter.balance.split(amt), ProtocolA {});
+            };
+            if (req.to_witness().is_none()) {
+                state.reclaim_from_protocol(req);
+            } else {
+                let to = *req.to_witness().borrow();
+                if (to == type_name::with_defining_ids<ProtocolA>()) {
+                    a_adapter.balance.join(state.allocate_to_protocol(req, ProtocolA {}));
+                } else {
+                    b_adapter.balance.join(state.allocate_to_protocol(req, ProtocolB {}));
+                };
+            };
+        };
+        requests.destroy_empty();
+
+        assert_eq!(saw_move_from_a, true);
+    });
+
+    dapp.end_with_adapters();
 }
 
 #[test]
@@ -406,8 +565,8 @@ fun test_withdraw_tops_up_buffer() {
         // the 700M post-withdraw total (35M) is planned to refill the buffer.
         let mut ptr = ptr::request<BTC>();
         let registry = state.mut_registry();
-        registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::zero(), balance::zero());
-        registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
         let liquidity = state.consume_protocol_earnings(ptr);
 
         let (coin, mut requests, mut reclaims) = state.withdraw(
@@ -507,6 +666,7 @@ fun test_withdraw_after_rebalance() {
             &mut protocol_request,
             ProtocolA {},
             protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -515,6 +675,7 @@ fun test_withdraw_after_rebalance() {
             &mut protocol_request,
             ProtocolB {},
             protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -581,6 +742,7 @@ fun test_withdraw_tolerates_rounding_drift() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::u64_to_fixed18(499_999_999, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -588,6 +750,7 @@ fun test_withdraw_tolerates_rounding_drift() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -667,6 +830,7 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
             &mut protocol_request,
             ProtocolA {},
             protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::u64_to_fixed18(100_000, 9),
             balance::create_for_testing(100_000),
         );
@@ -675,6 +839,7 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
             &mut protocol_request,
             ProtocolB {},
             protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::u64_to_fixed18(500_000, 9),
             balance::create_for_testing(500_000),
         );
@@ -754,6 +919,7 @@ fun test_protocol_withdraw_tolerates_redeem_shortfall() {
             &mut protocol_request,
             ProtocolA {},
             protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -762,6 +928,7 @@ fun test_protocol_withdraw_tolerates_redeem_shortfall() {
             &mut protocol_request,
             ProtocolB {},
             protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -845,6 +1012,7 @@ fun test_withdraw_redistributes_shortfall_across_protocols() {
             &mut protocol_request,
             ProtocolA {},
             protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::u64_to_fixed18(100_000_000, 9),
             balance::zero(),
         );
@@ -852,6 +1020,7 @@ fun test_withdraw_redistributes_shortfall_across_protocols() {
             &mut protocol_request,
             ProtocolB {},
             protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::u64_to_fixed18(10_000_000, 9),
             balance::zero(),
         );
@@ -935,6 +1104,7 @@ fun test_rebalance_withdraw_rebalance() {
             &mut protocol_request,
             ProtocolA {},
             protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(100_000_000),
         );
@@ -943,6 +1113,7 @@ fun test_rebalance_withdraw_rebalance() {
             &mut protocol_request,
             ProtocolB {},
             protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(500_000),
         );
@@ -1031,6 +1202,7 @@ fun test_withdraw_zero_value() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1039,6 +1211,7 @@ fun test_withdraw_zero_value() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1149,6 +1322,7 @@ fun test_withdraw_when_paused() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1157,6 +1331,7 @@ fun test_withdraw_when_paused() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1204,6 +1379,7 @@ fun test_withdraw_insufficient_liquidity() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1212,6 +1388,7 @@ fun test_withdraw_insufficient_liquidity() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1249,6 +1426,7 @@ fun test_partial_withdrawal() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1257,6 +1435,7 @@ fun test_partial_withdrawal() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1299,6 +1478,7 @@ fun test_full_withdrawal() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1307,6 +1487,7 @@ fun test_full_withdrawal() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1472,6 +1653,7 @@ fun test_fee_collection_during_operations() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(0),
         );
@@ -1480,6 +1662,7 @@ fun test_fee_collection_during_operations() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(0),
         );
@@ -1546,6 +1729,7 @@ fun test_fee_withdrawal() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(100_000),
         );
@@ -1554,6 +1738,7 @@ fun test_fee_withdrawal() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::u64_to_fixed18(300_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::create_for_testing(50_000),
         );
@@ -1710,6 +1895,7 @@ fun test_state_updates_after_multiple_operations() {
             &mut protocol_request,
             ProtocolA {},
             fixed18::u64_to_fixed18(800_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );
@@ -1718,6 +1904,7 @@ fun test_state_updates_after_multiple_operations() {
             &mut protocol_request,
             ProtocolB {},
             fixed18::u64_to_fixed18(500_000_000, 9),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
             fixed18::zero(),
             balance::zero(),
         );

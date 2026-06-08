@@ -141,19 +141,6 @@ public fun rebalance<CoinIn, SamCoin>(
     state.rebalance(from_protocols, to_protocols, amounts, ctx)
 }
 
-/// Called by a protocol's adapter (authenticated by its `Witness`) to record its current learned APR
-/// and liquidity depth, which `rebalance_optimal` uses to score allocations.
-public fun record_point<CoinIn, SamCoin, Witness: drop>(
-    self: &mut SAMState<CoinIn, SamCoin>,
-    apr: Fixed18,
-    depth: Fixed18,
-    _: Witness,
-    av: &AllowedVersions,
-) {
-    av.assert_pkg_version();
-    self.state_mut().record_point<CoinIn, SamCoin, Witness>(apr, depth);
-}
-
 /// Fully on-chain permissionless rebalance: distributes the idle balance across protocols
 /// proportional to score = apr x depth. Anyone may call it; the amounts are computed on-chain, so no
 /// single protocol can be over-allocated and no admin decides the split.
@@ -237,19 +224,21 @@ public fun register_protocol<CoinIn, SamCoin, Witness>(
 }
 
 /// Admin: configure the allocator. `idle_buffer_bps` = fraction of the vault kept idle for instant
-/// withdrawals; `max_exposure_bps` = max share of a single rebalance into one protocol. Both in bps.
+/// withdrawals; `max_exposure_bps` = max share of a single rebalance into one protocol; `max_depth_bps` =
+/// max share of a reserve's withdrawable liquidity a protocol's target may occupy. All in bps.
 public fun set_allocation_config<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
     idle_buffer_bps: u64,
     max_exposure_bps: u64,
+    max_depth_bps: u64,
     av: &AllowedVersions,
     _: &AdminWitness<SAM>,
 ) {
     av.assert_pkg_version();
-    self.state_mut().set_allocation_config(idle_buffer_bps, max_exposure_bps);
+    self.state_mut().set_allocation_config(idle_buffer_bps, max_exposure_bps, max_depth_bps);
 }
 
-public fun allocation_config<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): (u64, u64) {
+public fun allocation_config<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>): (u64, u64, u64) {
     self.state().get_allocation_config()
 }
 
@@ -297,6 +286,7 @@ public fun approve_protocol_request<CoinIn, SamCoin, Witness: drop>(
     self: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: &mut ProtocolRequest<CoinIn>,
     available: Fixed18,
+    depth: Fixed18,
     apr: Fixed18,
     earnings: Balance<CoinIn>,
     witness: Witness,
@@ -304,7 +294,7 @@ public fun approve_protocol_request<CoinIn, SamCoin, Witness: drop>(
     _: &mut TxContext,
 ) {
     av.assert_pkg_version();
-    self.state_mut().approve_protocol_request(protocol_request, available, apr, earnings, witness)
+    self.state_mut().approve_protocol_request(protocol_request, available, depth, apr, earnings, witness)
 }
 
 // === Withdraw Request Functions ===

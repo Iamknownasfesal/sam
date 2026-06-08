@@ -202,31 +202,33 @@ public fun approve_protocol_request<Pool, CoinIn, SamCoin>(
     let interest_balance = redeem_interest(self, market, sca_version, clock, ctx);
 
     let decimals = state.decimals();
-    let available = self.get_available_liquidity(market, decimals);
-    let depth = reserve_depth<CoinIn>(market, decimals);
-    let apr = self.get_apr();
+    // The reserve's withdrawable cash bounds both our `available` position (so a withdraw never aborts)
+    // and `depth`, the cap basis for how large a share of the market a rebalance may target.
+    let cash = reserve_cash<CoinIn>(market);
+    let available = if (self.coin_in < cash) self.coin_in else cash;
 
     state.approve_protocol_request(
         protocol_request,
-        available,
-        apr,
+        fixed18::u64_to_fixed18(available, decimals),
+        fixed18::u64_to_fixed18(cash, decimals),
+        self.get_apr(),
         interest_balance,
         ScallopWitness<SamCoin>(),
         av,
         ctx,
     );
-
-    state.record_point(apr, depth, ScallopWitness<SamCoin>(), av);
 }
 
-fun reserve_depth<CoinIn>(market: &Market, decimals: u8): Fixed18 {
-    let (cash, debt, revenue, _) = market
+/// The reserve's currently-withdrawable cash for this asset (liquid cash minus reserved revenue, i.e.
+/// total supplied minus what is borrowed out), in the coin's native units.
+fun reserve_cash<CoinIn>(market: &Market): u64 {
+    let (cash, _debt, revenue, _) = market
         .vault()
         .balance_sheets()
         .borrow(type_name::with_defining_ids<CoinIn>())
         .balance_sheet();
 
-    fixed18::u64_to_fixed18(cash + debt - revenue, decimals)
+    if (cash > revenue) cash - revenue else 0
 }
 
 public fun witness_type<SamCoin>(): TypeName {
@@ -291,24 +293,4 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
 
 fun get_apr<Pool, CoinIn, SamCoin>(self: &ScallopAdapter<Pool, CoinIn, SamCoin>): Fixed18 {
     fixed18::from_raw_u256(self.apr)
-}
-
-fun get_available_liquidity<Pool, CoinIn, SamCoin>(
-    self: &ScallopAdapter<Pool, CoinIn, SamCoin>,
-    market: &Market,
-    decimals: u8,
-): Fixed18 {
-    let (balance_sheet_cash, balance_sheet_debt, balance_sheet_revenue, _) = market
-        .vault()
-        .balance_sheets()
-        .borrow(type_name::with_defining_ids<CoinIn>())
-        .balance_sheet();
-
-    let available_liquidity = balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue;
-
-    // Return the minimum of coin_in and available_liquidity
-    // This ensures we don't try to withdraw more than what's available in the reserve
-    let amount = if (available_liquidity < self.coin_in) available_liquidity else self.coin_in;
-
-    fixed18::u64_to_fixed18(amount, decimals)
 }

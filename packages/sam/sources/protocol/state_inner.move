@@ -9,7 +9,7 @@ use sam::{
     extended_field::{Self, ExtendedField},
     fee_balances::{Self, FeeBalances},
     fee_config::{Self, FeeConfig},
-    ptr::{Self, ProtocolRegistry, ProtocolLiquidity, ProtocolPoint, ProtocolRequest},
+    ptr::{Self, ProtocolRegistry, ProtocolLiquidity, ProtocolRequest},
     rbr::{Self, RebalanceRequest},
     sam_coin_metadata::{Self, SamMetadata},
     sam_coin_treasury::{Self, SamTreasury},
@@ -22,8 +22,7 @@ use sui::{
     balance::{Self, Balance},
     clock::Clock,
     coin::{Self, TreasuryCap, Coin},
-    coin_registry::Currency,
-    vec_map::{Self, VecMap}
+    coin_registry::Currency
 };
 
 // === Constants ===
@@ -33,6 +32,11 @@ const DEFAULT_IDLE_BUFFER_BPS: u64 = 500; // 5%
 
 /// Default max fraction of a single rebalance that may go into one protocol (bps).
 const DEFAULT_MAX_EXPOSURE_BPS: u64 = 7000; // 70%
+
+/// Default cap on how large a share of a reserve's currently-withdrawable (unborrowed) liquidity a single
+/// rebalance may occupy. APR drives the target; this keeps the vault inside the market's exit capacity so
+/// it never becomes a position it could not later withdraw. Admin-configurable per vault.
+const DEFAULT_MAX_DEPTH_BPS: u64 = 5_000; // 50%
 
 /// Minimum per-protocol deploy (base units). Below this a deposit can mint zero protocol shares and
 /// abort (e.g. Scallop `mint_market_coin_too_small`), so such dust is left idle until it grows. This
@@ -54,7 +58,6 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     fee_config: FeeConfig,
     allocation_config: AllocationConfig,
     incentive: IncentiveStream<CoinIn>,
-    points: VecMap<TypeName, ProtocolPoint>,
     registry: ExtendedField<ProtocolRegistry>,
     treasury: ExtendedField<SamTreasury<SamCoin>>,
     metadata: ExtendedField<SamMetadata>,
@@ -62,10 +65,12 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
 
 /// Allocation parameters for the rebalancer, in basis points. `idle_buffer_bps` is the fraction of the
 /// vault kept liquid for instant withdrawals; `max_exposure_bps` caps how much of a single rebalance may
-/// go into one protocol.
+/// go into one protocol; `max_depth_bps` caps a protocol's target at that fraction of the reserve's
+/// currently-withdrawable (unborrowed) liquidity.
 public struct AllocationConfig has copy, drop, store {
     idle_buffer_bps: u64,
     max_exposure_bps: u64,
+    max_depth_bps: u64,
 }
 
 /// An incentive denominated in the vault's `CoinIn` that vests into the vault linearly over time. The
@@ -104,6 +109,7 @@ public(package) fun new<CoinIn, SamCoin>(
         allocation_config: AllocationConfig {
             idle_buffer_bps: DEFAULT_IDLE_BUFFER_BPS,
             max_exposure_bps: DEFAULT_MAX_EXPOSURE_BPS,
+            max_depth_bps: DEFAULT_MAX_DEPTH_BPS,
         },
         incentive: IncentiveStream {
             reserve: balance::zero(),
@@ -112,7 +118,6 @@ public(package) fun new<CoinIn, SamCoin>(
             start_ms: 0,
             end_ms: 0,
         },
-        points: vec_map::empty(),
         registry: extended_field::new(registry, ctx),
         treasury: extended_field::new(sam_treasury, ctx),
         metadata: extended_field::new(sam_metadata, ctx),
@@ -306,7 +311,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         i = i + 1;
     };
 
-    let (idle_buffer_bps, _) = get_allocation_config(state);
+    let (idle_buffer_bps, _, _) = get_allocation_config(state);
     let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
     let mut reclaims = vector[];
     let mut topped = 0;
@@ -413,24 +418,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
     requests
 }
 
-// === Optimal auto-rebalance (score = apr x depth) ===
-
-/// Records a protocol's allocation signals (learned APR + liquidity depth) on the state. Called by the
-/// protocol's adapter during approval; the `Witness` makes it unforgeable.
-public(package) fun record_point<CoinIn, SamCoin, Witness>(
-    state: &mut SamStateV1<CoinIn, SamCoin>,
-    apr: Fixed18,
-    depth: Fixed18,
-) {
-    let witness = type_name::with_defining_ids<Witness>();
-    let point = ptr::new_point(apr, depth);
-
-    if (state.points.contains(&witness)) {
-        *state.points.get_mut(&witness) = point;
-    } else {
-        state.points.insert(witness, point);
-    };
-}
+// === Optimal auto-rebalance (weighted by learned APR) ===
 
 /// Distributes the deployable idle balance across the registered protocols, weighted purely by their
 /// learned APR (chase the best yield). A protocol's depth is used ONLY as a withdrawability cap, never
@@ -459,7 +447,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     if (n == 0) return requests;
 
     let decimals = state.decimals;
-    let (idle_buffer_bps, max_exposure_bps) = get_allocation_config(state);
+    let (idle_buffer_bps, max_exposure_bps, max_depth_bps) = get_allocation_config(state);
 
     // Per-protocol current deployed (withdrawable) and total learned APR.
     let mut current = vector[];
@@ -498,13 +486,16 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let mut supply = vector[];
     let mut i = 0;
     while (i < n) {
-        let apr = liquidity.borrow(i).apr();
+        let pl = liquidity.borrow(i);
         let want = if (use_even) {
             pool / n
         } else {
-            apr.div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals)
+            pl.apr().div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals)
         };
-        let t = min_u64(want, max_per);
+        // Cap the target at a fraction of this reserve's own depth, so a high-APR but shallow market
+        // can't be over-allocated into a position the vault could not later exit.
+        let depth_cap = (((pl.depth().to_u64(decimals) as u128) * (max_depth_bps as u128)) / 10_000) as u64;
+        let t = min_u64(min_u64(want, max_per), depth_cap);
         target.push_back(t);
         let cur = *current.borrow(i);
         supply.push_back(if (cur > t) cur - t else 0);
@@ -716,11 +707,12 @@ public(package) fun approve_protocol_request<Witness: drop, CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     ptr: &mut ProtocolRequest<CoinIn>,
     available: Fixed18,
+    depth: Fixed18,
     apr: Fixed18,
     earnings: Balance<CoinIn>,
     witness: Witness,
 ) {
-    state.registry.borrow_mut().approve_request(ptr, witness, available, apr, earnings)
+    state.registry.borrow_mut().approve_request(ptr, witness, available, depth, apr, earnings)
 }
 
 // === View Functions ===
@@ -733,8 +725,12 @@ public(package) fun decimals<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin
 /// The configured `(idle_buffer_bps, max_exposure_bps)` allocation parameters.
 public(package) fun get_allocation_config<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
-): (u64, u64) {
-    (state.allocation_config.idle_buffer_bps, state.allocation_config.max_exposure_bps)
+): (u64, u64, u64) {
+    (
+        state.allocation_config.idle_buffer_bps,
+        state.allocation_config.max_exposure_bps,
+        state.allocation_config.max_depth_bps,
+    )
 }
 
 public(package) fun paused<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): bool {
@@ -780,15 +776,20 @@ public(package) fun fee_config<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCo
 // === Setter Functions ===
 
 /// Set the allocation parameters. `idle_buffer_bps` is the fraction of the vault kept liquid for instant
-/// withdrawals; `max_exposure_bps` is the cap on how much of a single rebalance may go to one protocol.
-/// Both are in basis points and must not exceed 10_000.
+/// withdrawals; `max_exposure_bps` is the cap on how much of a single rebalance may go to one protocol;
+/// `max_depth_bps` caps a protocol's target at that fraction of its reserve's withdrawable liquidity.
+/// All are in basis points and must not exceed 10_000.
 public(package) fun set_allocation_config<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     idle_buffer_bps: u64,
     max_exposure_bps: u64,
+    max_depth_bps: u64,
 ) {
-    assert!(idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000, errors::invalid_allocation_config!());
-    state.allocation_config = AllocationConfig { idle_buffer_bps, max_exposure_bps };
+    assert!(
+        idle_buffer_bps <= 10_000 && max_exposure_bps <= 10_000 && max_depth_bps <= 10_000,
+        errors::invalid_allocation_config!(),
+    );
+    state.allocation_config = AllocationConfig { idle_buffer_bps, max_exposure_bps, max_depth_bps };
 }
 
 public(package) fun set_paused<CoinIn, SamCoin>(
