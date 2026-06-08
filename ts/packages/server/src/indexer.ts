@@ -57,7 +57,9 @@ export class Indexer {
         const samUsd = underlyingUsd * info.coinInPerSam;
         const tvlUsd = (Number(info.totalCoinIn) / scale) * underlyingUsd;
         // Store the forward APY (offered rate) per snapshot so the historical-APY chart is meaningful.
-        const forwardApy = this.rates ? await this.forwardApy(vault.id) : info.blendedApr;
+        // The performance fee is taken from yield, so the chart (like the headline) shows the net rate.
+        const grossForwardApy = this.rates ? await this.forwardApy(vault.id) : info.blendedApr;
+        const forwardApy = grossForwardApy * (1 - info.fees.protocolBps / 10_000);
         const snap: Snapshot = {
           vaultId: vault.id,
           ts: now,
