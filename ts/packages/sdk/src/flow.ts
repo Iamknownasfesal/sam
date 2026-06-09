@@ -16,7 +16,7 @@ type Arg = TransactionObjectArgument;
 // bricking every deposit/withdraw/rebalance that touches the market. Until the adapters resolve the active
 // slot at call time, route every reward market through its no-reward approve path. The base lending yield
 // is still snapshotted and compounded; only the bonus reward claim is skipped.
-const HARVEST_REWARDS = false;
+const HARVEST_REWARDS = true;
 
 function refs(config: SamConfig, vault: VaultConfig) {
   const o = vault;

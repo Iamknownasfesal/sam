@@ -112,7 +112,7 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 | sam (core) | `0x1c75369933aeeb5db04275bca36935a819deba86eb5522ed8b98029367c842a7` |
 | apr | `0x96576e78a3c782f0128b5c6f0d759f1540e67292c24a9350ec097f3544efde06` |
 | scallop adapter | `0xceeda7bb8f6c3b4ac2a71b7367da7119815819f46349a5bc1743eeff2469897d` |
-| suilend adapter | `0x0877bfea372aec2a4f2373de24e1d4ac08432d616a740e5dfe0f40b0215b3c77` |
+| suilend adapter | `0xf92ccc9a3f82c9a155b1babdb258ebc373f828dbebacd5a274313aea3ca5077f` |
 | navi adapter | `0x0cffe8d87f71c32c9d81551156703de715ceac1e5ac22de50fa91d989f1178d6` |
 | samSUI vault | `0x639e5cd6ccfdcbd892e1db2e7163e6e567a112fba848b6a34c78920ee71c4bee` |
 | samUSDC vault | `0x2f461b309d0be1cda0663e491d3f56b6c6b11908584b34a881edad9c60fc803c` |

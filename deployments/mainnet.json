@@ -21,7 +21,8 @@
       "upgradeCap": "0xedb5546386834a9df9e8f0d4e269696c1ad3681ae38572a273cb4046b4130182"
     },
     "SamSuilendAdapter": {
-      "latest": "0x0877bfea372aec2a4f2373de24e1d4ac08432d616a740e5dfe0f40b0215b3c77",
+      "original": "0x0877bfea372aec2a4f2373de24e1d4ac08432d616a740e5dfe0f40b0215b3c77",
+      "latest": "0xf92ccc9a3f82c9a155b1babdb258ebc373f828dbebacd5a274313aea3ca5077f",
       "upgradeCap": "0x425a4ddb79c5215a69539d4d5d925d45cf3d7d97cf59c8352865c563d655caab"
     },
     "SamNaviAdapter": {
