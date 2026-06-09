@@ -243,13 +243,18 @@ public fun allocation_config<CoinIn, SamCoin>(self: &SAMState<CoinIn, SamCoin>):
     self.state().get_allocation_config()
 }
 
+/// Remove a protocol from the registry. Requires the current approval cycle's `protocol_request` (the same
+/// full-set request used by deposit/withdraw/rebalance): the protocol being removed must report zero
+/// withdrawable liquidity in it, otherwise its funds would be stranded outside the registry. The request
+/// is consumed (its earnings are folded) before the protocol is dropped.
 public fun unregister_protocol<CoinIn, SamCoin, Witness>(
     self: &mut SAMState<CoinIn, SamCoin>,
+    protocol_request: ProtocolRequest<CoinIn>,
     av: &AllowedVersions,
     _: &AdminWitness<SAM>,
 ) {
     av.assert_pkg_version();
-    self.state_mut().unregister_protocol<CoinIn, SamCoin, Witness>();
+    self.state_mut().unregister_protocol<CoinIn, SamCoin, Witness>(protocol_request);
 }
 
 public fun withdraw_fees<CoinIn, SamCoin>(

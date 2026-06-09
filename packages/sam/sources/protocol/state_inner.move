@@ -828,7 +828,17 @@ public(package) fun register_protocol<CoinIn, SamCoin, Witness>(
 
 public(package) fun unregister_protocol<CoinIn, SamCoin, Witness>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
+    ptr: ProtocolRequest<CoinIn>,
 ) {
+    // Refuse to drop a protocol that still reports withdrawable liquidity. Once unregistered it falls out
+    // of every approval snapshot (ptr::consume requires approvals == registry), so withdraw and rebalance
+    // can no longer source it and its funds are stranded until it is re-registered. The check reads the
+    // same approval the adapters report this cycle, so it reflects the live position. (A reserve whose
+    // cash is currently illiquid can read zero here, but such funds are unreclaimable through any path
+    // anyway, so removing it strands nothing that was reachable.)
+    assert!(ptr.available_of<CoinIn, Witness>().is_zero(), errors::protocol_still_funded!());
+    // Fold any harvested earnings and validate the full approval set before mutating the registry.
+    state.consume_protocol_earnings(ptr);
     state.registry.borrow_mut().remove<Witness>();
 }
 

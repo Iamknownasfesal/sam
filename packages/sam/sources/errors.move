@@ -129,3 +129,10 @@ const EFeeExceedsMaximum: u64 = 18;
 public(package) macro fun fee_exceeds_maximum(): u64 {
     18
 }
+
+#[test_only]
+const EProtocolStillFunded: u64 = 19;
+
+public(package) macro fun protocol_still_funded(): u64 {
+    19
+}
