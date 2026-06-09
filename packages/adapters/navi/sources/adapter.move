@@ -244,6 +244,17 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
         &self.account_cap,
     );
 
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
+    );
+
     state.fill_withdraw_request(
         withdraw_request,
         redeemed,
@@ -283,6 +294,17 @@ public fun withdraw_rbr<CoinIn, SamCoin>(
         incentive_v2,
         incentive_v3,
         &self.account_cap,
+    );
+
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
     );
 
     state.fill_rebalance_request(
@@ -347,6 +369,17 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
         ctx,
     );
 
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
+    );
+
     state.fill_withdraw_request(
         withdraw_request,
         redeemed,
@@ -388,6 +421,17 @@ public fun withdraw_rbr_sui<CoinIn, SamCoin>(
         incentive_v3,
         &self.account_cap,
         system_state,
+        ctx,
+    );
+
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
         ctx,
     );
 
@@ -728,6 +772,38 @@ fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
         return
     };
     df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
+}
+
+/// Cap `redeemed` to exactly `amount` for the request fill. NAVI's amount-denominated withdraw should
+/// return at most `amount`, but an unstake can in principle return more; re-deposit any excess into the
+/// position (kept as untracked yield, harvested next cycle) so an over-delivery can never trip the
+/// `<= amount` fill assert and brick withdrawals from the reserve.
+fun redeposit_excess<CoinIn, SamCoin>(
+    self: &NaviAdapter<CoinIn, SamCoin>,
+    mut redeemed: Balance<CoinIn>,
+    amount: u64,
+    clock: &Clock,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    ctx: &mut TxContext,
+): Balance<CoinIn> {
+    if (redeemed.value() <= amount) return redeemed;
+
+    let excess_value = redeemed.value() - amount;
+    let excess = redeemed.split(excess_value);
+    incentive_v3::deposit_with_account_cap(
+        clock,
+        storage,
+        pool,
+        self.asset,
+        excess.into_coin(ctx),
+        incentive_v2,
+        incentive_v3,
+        &self.account_cap,
+    );
+    redeemed
 }
 
 /// `table::add` aborts on a duplicate key, so replace any existing entry before inserting.
