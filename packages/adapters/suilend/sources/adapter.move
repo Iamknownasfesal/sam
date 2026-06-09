@@ -826,6 +826,10 @@ fun get_apr<Pool, CoinIn, SamCoin>(self: &SuilendAdapter<Pool, CoinIn, SamCoin>)
     fixed18::from_raw_u256(self.apr)
 }
 
+/// Claim every currently-claimable emission slot paying `RewardCoin` on this reserve. Suilend rotates
+/// reward slots and reuses freed indices, so a fixed index drifts out of date and a claim on it aborts
+/// (option::borrow_mut on a now-None slot); resolve the live slots at call time instead. Returns zero
+/// when there is nothing to claim.
 fun claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
     self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
@@ -841,16 +845,78 @@ fun claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(
         return balance::zero<RewardCoin>()
     };
 
-    lending_market
-        .claim_rewards<Pool, RewardCoin>(
-            &self.obligation_owner_cap,
-            clock,
-            self.reserve_array_index,
-            *self.reward_index_table.borrow(type_name::with_defining_ids<RewardCoin>()),
-            true,
-            ctx,
-        )
-        .into_balance()
+    let indices = self.claimable_reward_indices<Pool, CoinIn, SamCoin, RewardCoin>(
+        lending_market,
+        clock.timestamp_ms(),
+    );
+
+    let mut claimed = balance::zero<RewardCoin>();
+    indices.do!(|index| {
+        claimed.join(
+            lending_market
+                .claim_rewards<Pool, RewardCoin>(
+                    &self.obligation_owner_cap,
+                    clock,
+                    self.reserve_array_index,
+                    index,
+                    true,
+                    ctx,
+                )
+                .into_balance(),
+        );
+    });
+    claimed
+}
+
+/// The reward-slot indices on this reserve's deposit reward manager that pay `RewardCoin` and can be
+/// claimed without aborting: a live emission (window not yet ended) or one this obligation already holds a
+/// user reward for. Live slots are included even with no user reward yet, because the claim populates the
+/// user slot before reading it; a stale slot whose user reward was already cleared is left out.
+fun claimable_reward_indices<Pool, CoinIn, SamCoin, RewardCoin>(
+    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
+    lending_market: &LendingMarket<Pool>,
+    now_ms: u64,
+): vector<u64> {
+    let reward_key = type_name::with_defining_ids<RewardCoin>();
+    let manager = lending_market.reserve<Pool, CoinIn>().deposits_pool_reward_manager();
+    let manager_id = object::id(manager);
+    let pool_rewards = manager.pool_rewards();
+
+    // Locate this reserve's user reward manager (present once the obligation has a deposit here). Without
+    // it there is nothing to claim against.
+    let urms = lending_market
+        .obligation(self.obligation_owner_cap.obligation_id())
+        .user_reward_managers();
+    let mut found = false;
+    let mut urm_idx = 0;
+    let mut u = 0;
+    while (u < urms.length()) {
+        if (urms.borrow(u).pool_reward_manager_id() == manager_id) {
+            found = true;
+            urm_idx = u;
+            break
+        };
+        u = u + 1;
+    };
+    if (!found) return vector[];
+    let user_rewards = urms.borrow(urm_idx).rewards();
+    let ulen = user_rewards.length();
+
+    let mut indices = vector[];
+    let mut i = 0;
+    while (i < pool_rewards.length()) {
+        let slot = pool_rewards.borrow(i);
+        if (slot.is_some()) {
+            let pr = slot.borrow();
+            if (pr.coin_type() == reward_key) {
+                let active = pr.end_time_ms() >= now_ms;
+                let user_some = i < ulen && user_rewards.borrow(i).is_some();
+                if (active || user_some) indices.push_back(i);
+            };
+        };
+        i = i + 1;
+    };
+    indices
 }
 
 fun redeem_growth<Pool, CoinIn, SamCoin>(
