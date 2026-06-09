@@ -6,11 +6,10 @@
 /// Each adapter measures the realized yield its own position earned between two points in time (the
 /// protocol-reported per-share ratio) and annualizes it. The result is stored on the adapter and used
 /// purely as a routing weight; it never affects valuation. Functions are `public` because adapters live
-/// in separate packages (Scallop/Suilend vs NAVI) that cannot depend on each other; each only ever
-/// passes its own `&mut UID`.
+/// in separate packages (Scallop/Suilend vs NAVI) that cannot depend on each other; all functions are
+/// pure — each adapter holds the `(apr, last_ratio, last_sync_ms)` state in its own struct fields and
+/// threads it through.
 module sam_apr::apr;
-
-use sui::dynamic_field as df;
 
 const MS_PER_YEAR: u256 = 31_536_000_000;
 const FIXED18_BASE: u256 = 1_000_000_000_000_000_000;
@@ -27,65 +26,40 @@ const MAX_REWARD_APR: u256 = 5_000_000_000_000_000_000;
 /// window could spike the routing weight without bound; clamping keeps one glitch from dominating routing.
 const MAX_BASE_APR: u256 = 10_000_000_000_000_000_000;
 
-public struct SyncKey() has copy, drop, store;
-public struct RatioKey() has copy, drop, store;
-
-public fun last_ratio(id: &UID): u256 {
-    if (df::exists(id, RatioKey())) *df::borrow(id, RatioKey()) else 0
-}
-
-fun set_ratio(id: &mut UID, ratio: u256) {
-    if (df::exists(id, RatioKey())) {
-        *df::borrow_mut(id, RatioKey()) = ratio;
-    } else {
-        df::add(id, RatioKey(), ratio);
-    }
-}
-
 /// Per-share ratio (Fixed18 raw) from an underlying `value` and `shares` count.
 public fun ratio_from_amounts(value: u64, shares: u64): u256 {
     if (shares == 0) 0 else (value as u256) * FIXED18_BASE / (shares as u256)
 }
 
-/// Update the stored APR from the protocol's own per-share ratio growth. The ratio's own scale cancels
-/// in the growth fraction, so any consistent fixed-point scale works.
-public fun update_apr_from_ratio(id: &mut UID, prev_apr: u256, current_ratio: u256, now_ms: u64): u256 {
-    let last_ms = last_sync_ms(id);
-    if (last_ms == 0) {
-        set_sync_ms(id, now_ms);
-        set_ratio(id, current_ratio);
-        return prev_apr
+/// Update the APR from the protocol's own per-share ratio growth. The ratio's own scale cancels in the
+/// growth fraction, so any consistent fixed-point scale works. Returns the `(apr, last_ratio,
+/// last_sync_ms)` the adapter should store next: the baseline ratio + sync time advance only on the first
+/// observation or once the minimum window has elapsed.
+public fun update_apr_from_ratio(
+    prev_apr: u256,
+    last_ratio: u256,
+    last_sync_ms: u64,
+    current_ratio: u256,
+    now_ms: u64,
+): (u256, u256, u64) {
+    if (last_sync_ms == 0) {
+        return (prev_apr, current_ratio, now_ms)
     };
 
-    if (now_ms <= last_ms || now_ms - last_ms < RATIO_MIN_ELAPSED_MS) {
-        return prev_apr
+    if (now_ms <= last_sync_ms || now_ms - last_sync_ms < RATIO_MIN_ELAPSED_MS) {
+        return (prev_apr, last_ratio, last_sync_ms)
     };
 
-    let elapsed = now_ms - last_ms;
-    let last = last_ratio(id);
-    let apr = if (last > 0 && current_ratio > last) {
-        let raw = (current_ratio - last) * MS_PER_YEAR * FIXED18_BASE / (last * (elapsed as u256));
+    let elapsed = now_ms - last_sync_ms;
+    let apr = if (last_ratio > 0 && current_ratio > last_ratio) {
+        let raw = (current_ratio - last_ratio) * MS_PER_YEAR * FIXED18_BASE / (last_ratio * (elapsed as u256));
         // Clamp so one discontinuous index step can't spike the routing weight without bound.
         if (raw > MAX_BASE_APR) MAX_BASE_APR else raw
     } else {
         prev_apr
     };
 
-    set_sync_ms(id, now_ms);
-    set_ratio(id, current_ratio);
-    apr
-}
-
-public fun last_sync_ms(id: &UID): u64 {
-    if (df::exists(id, SyncKey())) *df::borrow(id, SyncKey()) else 0
-}
-
-public fun set_sync_ms(id: &mut UID, now_ms: u64) {
-    if (df::exists(id, SyncKey())) {
-        *df::borrow_mut(id, SyncKey()) = now_ms;
-    } else {
-        df::add(id, SyncKey(), now_ms);
-    }
+    (apr, current_ratio, now_ms)
 }
 
 public fun realized(

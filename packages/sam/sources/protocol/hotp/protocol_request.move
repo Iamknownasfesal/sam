@@ -25,16 +25,14 @@ public struct ProtocolRequest<phantom CoinIn> {
     earnings: Balance<CoinIn>,
 }
 
-public struct ProtocolRegistry has key, store {
-    id: UID,
+public struct ProtocolRegistry has store {
     protocols: VecSet<TypeName>,
 }
 
 // === Package Functions ===
 
-public(package) fun new(ctx: &mut TxContext): ProtocolRegistry {
+public(package) fun new(): ProtocolRegistry {
     ProtocolRegistry {
-        id: object::new(ctx),
         protocols: vec_set::empty(),
     }
 }
@@ -65,20 +63,22 @@ public(package) fun approve_request<CoinIn, ProtocolWitness: drop>(
     apr: Fixed18,
     earnings: Balance<CoinIn>,
 ) {
+    let witness_type = type_name::with_defining_ids<ProtocolWitness>();
+
     assert!(
-        registry.protocols.contains(&type_name::with_defining_ids<ProtocolWitness>()),
+        registry.protocols.contains(&witness_type),
         errors::protocol_approvals_mismatch!(),
     );
 
     request
         .approvals
         .insert(
-            type_name::with_defining_ids<ProtocolWitness>(),
+            witness_type,
             ProtocolLiquidity {
                 available,
                 depth,
                 apr,
-                type_name: type_name::with_defining_ids<ProtocolWitness>(),
+                type_name: witness_type,
             },
         );
 
@@ -142,8 +142,4 @@ public(package) fun apr(liquidity: &ProtocolLiquidity): Fixed18 {
 
 public(package) fun length(registry: &ProtocolRegistry): u64 {
     registry.protocols.length()
-}
-
-public(package) fun get_all_type_names(registry: &ProtocolRegistry): vector<TypeName> {
-    *registry.protocols.keys()
 }

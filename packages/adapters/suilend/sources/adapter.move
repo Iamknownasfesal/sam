@@ -47,8 +47,11 @@ public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
     reward_pool_table: Table<TypeName, ID>,
     mid_pool: ID,
     min_reward_redeem: u64,
-    // Base lending APR learned from the cToken ratio (routing weight only, never valuation).
+    // Base lending APR learned from the cToken ratio (routing weight only, never valuation), with the
+    // ratio value + sync time the learning is measured against.
     apr: u256,
+    apr_ratio: u256,
+    apr_sync_ms: u64,
     // Reward-emission APR accounting: `reward_flow` accumulates the realized value (swapped to CoinIn) of
     // rewards harvested since `reward_sync_ms`; `reward_apr` is the last value annualized from it. Folded
     // into `apr` at `end_approve` so routing reflects total APY (base + rewards).
@@ -99,6 +102,8 @@ public fun new<Pool, CoinIn, SamCoin>(
         mid_pool,
         min_reward_redeem: DEFAULT_MIN_REWARD_REDEEM,
         apr: 0,
+        apr_ratio: 0,
+        apr_sync_ms: 0,
         reward_flow: 0,
         reward_apr: 0,
         reward_sync_ms: 0,
@@ -286,13 +291,16 @@ fun learn_apr_from_ratio<Pool, CoinIn, SamCoin>(
     clock: &Clock,
 ) {
     let ctoken_ratio = lending_market.reserve<Pool, CoinIn>().ctoken_ratio();
-    self.apr =
-        apr::update_apr_from_ratio(
-            &mut self.id,
-            self.apr,
-            decimal::to_scaled_val(ctoken_ratio),
-            clock.timestamp_ms(),
-        );
+    let (apr, apr_ratio, apr_sync_ms) = apr::update_apr_from_ratio(
+        self.apr,
+        self.apr_ratio,
+        self.apr_sync_ms,
+        decimal::to_scaled_val(ctoken_ratio),
+        clock.timestamp_ms(),
+    );
+    self.apr = apr;
+    self.apr_ratio = apr_ratio;
+    self.apr_sync_ms = apr_sync_ms;
 }
 
 /// Open an approval for a non-staked reserve: learn the realized APR on-chain from the cToken ratio,
@@ -643,7 +651,16 @@ fun redeem_growth_sui<Pool, SamCoin>(
     // Learn the realized APR on-chain from Suilend's cToken ratio, which rises with yield independently
     // of our deposits/withdrawals/harvests. The ratio's own (WAD) scale cancels in the growth fraction.
     let now = clock.timestamp_ms();
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, decimal::to_scaled_val(ctoken_ratio), now);
+    let (apr, apr_ratio, apr_sync_ms) = apr::update_apr_from_ratio(
+        self.apr,
+        self.apr_ratio,
+        self.apr_sync_ms,
+        decimal::to_scaled_val(ctoken_ratio),
+        now,
+    );
+    self.apr = apr;
+    self.apr_ratio = apr_ratio;
+    self.apr_sync_ms = apr_sync_ms;
 
     if (current_value <= self.coin_in) {
         return balance::zero<SUI>()

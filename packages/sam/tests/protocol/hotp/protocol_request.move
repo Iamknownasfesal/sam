@@ -21,7 +21,7 @@ fun test_registry_and_approval() {
     let mut scenario = test_scenario::begin(@0x1);
     let ctx = test_scenario::ctx(&mut scenario);
 
-    let mut registry = ptr::new(ctx);
+    let mut registry = ptr::new();
     registry.add<ProtocolA>();
     registry.add<ProtocolB>();
 
@@ -95,7 +95,7 @@ fun test_consume_approval_order_insensitive() {
     let mut scenario = test_scenario::begin(@0x1);
     let ctx = test_scenario::ctx(&mut scenario);
 
-    let mut registry = ptr::new(ctx);
+    let mut registry = ptr::new();
     registry.add<ProtocolA>();
     registry.add<ProtocolB>();
 
@@ -132,7 +132,7 @@ fun test_incomplete_approvals() {
     let mut scenario = test_scenario::begin(@0x1);
     let ctx = test_scenario::ctx(&mut scenario);
 
-    let mut registry = ptr::new(ctx);
+    let mut registry = ptr::new();
     registry.add<ProtocolA>();
     registry.add<ProtocolB>();
 

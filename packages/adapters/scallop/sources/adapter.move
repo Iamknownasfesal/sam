@@ -25,7 +25,15 @@ public struct ScallopAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
     id: UID,
     coin_in: u64,
     balance: Balance<MarketCoin<CoinIn>>,
+    // Base lending APR learned from Scallop's market-coin price (routing weight only, never valuation),
+    // with the per-share ratio + sync time the learning is measured against.
     apr: u256,
+    apr_ratio: u256,
+    apr_sync_ms: u64,
+    // Redeem-overshoot dust, held as raw `CoinIn` until the next harvest folds it into earnings.
+    // Re-minting such dust into the market instead would trip Scallop's minimum-mint check and abort
+    // the whole withdrawal.
+    dust: Balance<CoinIn>,
 }
 
 public fun new<Pool, CoinIn, SamCoin>(_: &AdminWitness<SAM>, ctx: &mut TxContext) {
@@ -34,6 +42,9 @@ public fun new<Pool, CoinIn, SamCoin>(_: &AdminWitness<SAM>, ctx: &mut TxContext
         coin_in: 0,
         balance: balance::zero(),
         apr: 0,
+        apr_ratio: 0,
+        apr_sync_ms: 0,
+        dust: balance::zero(),
     })
 }
 
@@ -56,7 +67,49 @@ public fun withdraw_wdr<Pool, CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let amount = withdraw_request.get_coin_amount();
+    let redeemed_balance = self.redeem_exact(market, sca_version, amount, clock, ctx);
 
+    state.fill_withdraw_request(
+        withdraw_request,
+        redeemed_balance,
+        ScallopWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
+public fun withdraw_rbr<Pool, CoinIn, SamCoin>(
+    self: &mut ScallopAdapter<Pool, CoinIn, SamCoin>,
+    state: &mut SAMState<CoinIn, SamCoin>,
+    market: &mut Market,
+    sca_version: &Version,
+    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let amount = rebalance_request.amount();
+    let redeemed_balance = self.redeem_exact(market, sca_version, amount, clock, ctx);
+
+    state.fill_rebalance_request(
+        rebalance_request,
+        redeemed_balance,
+        ScallopWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
+/// Redeem exactly `amount` of underlying from the market and untrack it from `coin_in`. Shared by the
+/// withdraw- and rebalance-request fills.
+fun redeem_exact<Pool, CoinIn, SamCoin>(
+    self: &mut ScallopAdapter<Pool, CoinIn, SamCoin>,
+    market: &mut Market,
+    sca_version: &Version,
+    amount: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Balance<CoinIn> {
     self.coin_in = self.coin_in - amount;
 
     let (
@@ -85,78 +138,15 @@ public fun withdraw_wdr<Pool, CoinIn, SamCoin>(
         ctx,
     ).into_balance();
 
-    // Scallop's redeem can round up, so the redeemed amount can exceed the requested amount.
-    // Re-mint the excess back into the position and fill the request with exactly the requested amount.
+    // Scallop's redeem can round up, so the redeemed amount can exceed the requested amount. The excess
+    // is rounding dust: re-minting it would trip Scallop's minimum-mint check and abort the withdrawal,
+    // so it is buffered on the adapter and folded into the next harvest's earnings instead.
     if (redeemed_balance.value() > amount) {
         let excess_value = redeemed_balance.value() - amount;
-        let excess = redeemed_balance.split(excess_value);
-        let minted = mint::mint(sca_version, market, excess.into_coin(ctx), clock, ctx);
-        self.balance.join(minted.into_balance());
+        self.dust.join(redeemed_balance.split(excess_value));
     };
 
-    state.fill_withdraw_request(
-        withdraw_request,
-        redeemed_balance,
-        ScallopWitness<SamCoin>(),
-        av,
-        ctx,
-    )
-}
-
-public fun withdraw_rbr<Pool, CoinIn, SamCoin>(
-    self: &mut ScallopAdapter<Pool, CoinIn, SamCoin>,
-    state: &mut SAMState<CoinIn, SamCoin>,
-    market: &mut Market,
-    sca_version: &Version,
-    rebalance_request: &mut RebalanceRequest<CoinIn>,
-    clock: &Clock,
-    av: &AllowedVersions,
-    ctx: &mut TxContext,
-) {
-    let amount = rebalance_request.amount();
-
-    self.coin_in = self.coin_in - amount;
-
-    let (
-        balance_sheet_cash,
-        balance_sheet_debt,
-        balance_sheet_revenue,
-        balance_sheet_market_coin_supply,
-    ) = market.vault().balance_sheets().borrow(type_name::with_defining_ids<CoinIn>()).balance_sheet();
-
-    let amount_to_redeem = u64::mul_div(
-        amount,
-        balance_sheet_market_coin_supply,
-        balance_sheet_cash + balance_sheet_debt - balance_sheet_revenue,
-    );
-
-    // Clamp to the held MarketCoins so accumulated mint-floor dust can never make a full drain redeem more
-    // than the held position (which would abort the split). The dust shortfall stays as protocol yield.
-    let amount_to_redeem = if (amount_to_redeem > self.balance.value()) self.balance.value() else amount_to_redeem;
-
-    let mut redeemed_balance = redeem::redeem(
-        sca_version,
-        market,
-        self.balance.split(amount_to_redeem).into_coin(ctx),
-        clock,
-        ctx,
-    ).into_balance();
-
-    // Re-mint any redeem overshoot so the request is filled with exactly the requested amount.
-    if (redeemed_balance.value() > amount) {
-        let excess_value = redeemed_balance.value() - amount;
-        let excess = redeemed_balance.split(excess_value);
-        let minted = mint::mint(sca_version, market, excess.into_coin(ctx), clock, ctx);
-        self.balance.join(minted.into_balance());
-    };
-
-    state.fill_rebalance_request(
-        rebalance_request,
-        redeemed_balance,
-        ScallopWitness<SamCoin>(),
-        av,
-        ctx,
-    )
+    redeemed_balance
 }
 
 public fun allocate_to_protocol<Pool, CoinIn, SamCoin>(
@@ -264,7 +254,19 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
     // which rises with yield independently of our deposits/withdrawals/harvests.
     let now = clock.timestamp_ms();
     let ratio = apr::ratio_from_amounts(total_value, balance_sheet_market_coin_supply);
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, ratio, now);
+    let (apr, apr_ratio, apr_sync_ms) = apr::update_apr_from_ratio(
+        self.apr,
+        self.apr_ratio,
+        self.apr_sync_ms,
+        ratio,
+        now,
+    );
+    self.apr = apr;
+    self.apr_ratio = apr_ratio;
+    self.apr_sync_ms = apr_sync_ms;
+
+    // Any redeem-overshoot dust buffered by past withdrawals is folded into this harvest.
+    let mut interest = self.dust.withdraw_all();
 
     // If we've earned interest (current value > original deposit)
     if (current_value > self.coin_in) {
@@ -279,16 +281,18 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
 
         // Only redeem if we have interest to claim
         if (amount_to_redeem > 0) {
-            return redeem::redeem(
-                sca_version,
-                market,
-                self.balance.split(amount_to_redeem).into_coin(ctx),
-                clock,
-                ctx,
-            ).into_balance()
+            interest.join(
+                redeem::redeem(
+                    sca_version,
+                    market,
+                    self.balance.split(amount_to_redeem).into_coin(ctx),
+                    clock,
+                    ctx,
+                ).into_balance(),
+            );
         }
     };
-    balance::zero()
+    interest
 }
 
 fun get_apr<Pool, CoinIn, SamCoin>(self: &ScallopAdapter<Pool, CoinIn, SamCoin>): Fixed18 {

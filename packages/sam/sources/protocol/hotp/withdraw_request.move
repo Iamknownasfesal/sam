@@ -51,6 +51,9 @@ public(package) fun fill<CoinIn, WithdrawRequestWitness: drop>(
     request.balance.join(coin_in);
 }
 
+/// Settling under-filled is deliberate: adapters clamp redemptions to their real held position, so a
+/// rounding/dust shortfall (a few base units) must not abort the whole withdrawal. The share burn already
+/// debited the full requested amount, so any shortfall is absorbed by the withdrawer, not the vault.
 public(package) fun consume<CoinIn>(request: WithdrawRequest<CoinIn>): (Balance<CoinIn>, TypeName) {
     let WithdrawRequest { coin_amount, balance, witness } = request;
 

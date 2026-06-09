@@ -13,10 +13,7 @@ fun test_end_to_end() {
 
     let btc_treasury_cap = coin::create_treasury_cap_for_testing(&mut ctx);
 
-    let mut sam_treasury = sam_coin_treasury::new<BTC>(
-        btc_treasury_cap,
-        &mut ctx,
-    );
+    let mut sam_treasury = sam_coin_treasury::new<BTC>(btc_treasury_cap);
 
     let btc_coin = sam_treasury.inner_mut().mint(100, &mut ctx);
 
@@ -40,7 +37,7 @@ fun test_treasury_must_have_no_supply() {
 
     let btc_coin = btc_treasury_cap.mint(1, &mut ctx);
 
-    let sam_treasury = sam_coin_treasury::new<BTC>(btc_treasury_cap, &mut ctx);
+    let sam_treasury = sam_coin_treasury::new<BTC>(btc_treasury_cap);
 
     destroy(sam_treasury);
     destroy(btc_coin);

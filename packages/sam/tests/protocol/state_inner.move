@@ -780,6 +780,63 @@ fun test_withdraw_tolerates_rounding_drift() {
 }
 
 #[test]
+fun test_withdraw_dust_shortfall_with_empty_protocols() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, _protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Deploy 50 units to A; they are reported unreclaimable below.
+        let mut requests = state.rebalance(
+            vector[option::none()],
+            vector[option::some(type_name::with_defining_ids<ProtocolA>())],
+            vector[50],
+            scenario.ctx(),
+        );
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+        protocol_a_adapter.balance.join(allocation_a);
+        requests.destroy_empty();
+
+        // Both protocols report ZERO withdrawable liquidity, so the 50-unit shortfall is rounding-dust
+        // sized against an empty protocol set. The withdraw must settle with the idle part alone (no
+        // requests, no reclaims) instead of dividing by the zero liquidity total.
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            fixed18::zero(),
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        requests.destroy_empty();
+        reclaims.destroy_empty();
+
+        // The full idle balance is served; the 50-unit drift stays in the vault.
+        assert_eq!(coin.value(), 999_999_950);
+        assert_eq!(state.total_coin_in(), 0);
+        coin.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
 fun test_withdraw_after_rebalance_with_earnings_and_apr() {
     let mut dapp = deploy_with_adapters();
 

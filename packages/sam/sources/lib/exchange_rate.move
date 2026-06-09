@@ -28,6 +28,7 @@ public(package) fun empty(): ExchangeRate {
     ExchangeRate { sam: 0, coin_in: 0 }
 }
 
+#[test_only]
 public(package) fun new(coin_in: u64, sam: u64): ExchangeRate {
     ExchangeRate { sam: (sam as u128), coin_in: (coin_in as u128) }
 }
@@ -51,10 +52,6 @@ public(package) fun add_earnings(self: &mut ExchangeRate, underlying: u64) {
 }
 
 // === Public View Package Functions ===
-
-public(package) fun is_empty(self: ExchangeRate): bool {
-    self.coin_in == 0
-}
 
 public(package) fun coin_in(self: ExchangeRate): u64 {
     (self.coin_in as u64)

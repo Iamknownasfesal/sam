@@ -6,7 +6,6 @@ module sam::state_inner;
 use interest_math::fixed18::{Self, Fixed18};
 use sam::{
     exchange_rate::{Self, ExchangeRate},
-    extended_field::{Self, ExtendedField},
     fee_balances::{Self, FeeBalances},
     fee_config::{Self, FeeConfig},
     ptr::{Self, ProtocolRegistry, ProtocolLiquidity, ProtocolRequest},
@@ -58,9 +57,9 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     fee_config: FeeConfig,
     allocation_config: AllocationConfig,
     incentive: IncentiveStream<CoinIn>,
-    registry: ExtendedField<ProtocolRegistry>,
-    treasury: ExtendedField<SamTreasury<SamCoin>>,
-    metadata: ExtendedField<SamMetadata>,
+    registry: ProtocolRegistry,
+    treasury: SamTreasury<SamCoin>,
+    metadata: SamMetadata,
 }
 
 /// Allocation parameters for the rebalancer, in basis points. `idle_buffer_bps` is the fraction of the
@@ -91,10 +90,6 @@ public(package) fun new<CoinIn, SamCoin>(
     currency: &Currency<SamCoin>,
     ctx: &mut TxContext,
 ): SamStateV1<CoinIn, SamCoin> {
-    let sam_treasury = sam_coin_treasury::new(treasury_cap, ctx);
-    let sam_metadata = sam_coin_metadata::new(currency);
-    let registry = ptr::new(ctx);
-
     let state = SamStateV1<CoinIn, SamCoin> {
         id: object::new(ctx),
         paused: false,
@@ -118,9 +113,9 @@ public(package) fun new<CoinIn, SamCoin>(
             start_ms: 0,
             end_ms: 0,
         },
-        registry: extended_field::new(registry, ctx),
-        treasury: extended_field::new(sam_treasury, ctx),
-        metadata: extended_field::new(sam_metadata, ctx),
+        registry: ptr::new(),
+        treasury: sam_coin_treasury::new(treasury_cap),
+        metadata: sam_coin_metadata::new(currency),
     };
 
     events::new_state<CoinIn, SamCoin>(
@@ -144,8 +139,10 @@ public(package) fun deposit<CoinIn, SamCoin>(
     let mut coin_balance = coin::into_balance(coin_in);
     let mut coin_value = coin_balance.value();
     let fee = state.fee_config.deposit().calc_up(coin_value);
-    state.fees.add_deposit(coin_balance.split(fee));
-    coin_value = coin_value - fee;
+    if (fee > 0) {
+        state.fees.add_deposit(coin_balance.split(fee));
+        coin_value = coin_value - fee;
+    };
 
     state.balance.join(coin_balance);
 
@@ -162,9 +159,9 @@ public(package) fun deposit<CoinIn, SamCoin>(
     // deposit to existing holders). Reverts cleanly, undoing the accounting above.
     assert!(sam_amount > 0, errors::zero_shares_minted!());
 
-    events::deposit<CoinIn, SamCoin>(fee, coin_value, sam_amount, tx_context::sender(ctx));
+    events::deposit<CoinIn, SamCoin>(fee, coin_value, sam_amount, ctx.sender());
 
-    state.treasury.borrow_mut().inner_mut().mint(sam_amount, ctx)
+    state.treasury.inner_mut().mint(sam_amount, ctx)
 }
 
 /// Returns the idle-served balance, the withdraw requests that settle the user's redemption through the
@@ -184,43 +181,37 @@ public(package) fun withdraw<CoinIn, SamCoin>(
 
     let coin_in_amount = state.exchange_rate.sub_sam_down(sam_value);
 
-    state.treasury.borrow_mut().inner_mut().burn(sam_coin);
+    state.treasury.inner_mut().burn(sam_coin);
 
     let balance = state.balance.value();
+    let idle_served = min_u64(coin_in_amount, balance);
 
-    let mut coin_in_balance = state.balance.split(min_u64(coin_in_amount, balance));
+    let mut coin_in_balance = state.balance.split(idle_served);
 
     let decimals = state.decimals;
 
     state.available_liquidity =
-        state
-            .available_liquidity
-            .sub(
-                fixed18::u64_to_fixed18(
-                    min_u64(coin_in_amount, balance),
-                    decimals,
-                ),
-            );
+        state.available_liquidity.sub(fixed18::u64_to_fixed18(idle_served, decimals));
 
     state.total_coin_in = state.total_coin_in - coin_in_amount;
 
     let fee = state.fee_config.withdraw().calc_up(coin_in_balance.value());
-    state.fees.add_withdraw(coin_in_balance.split(fee));
-
-    let mut requests = vector[];
+    if (fee > 0) {
+        state.fees.add_withdraw(coin_in_balance.split(fee));
+    };
 
     if (coin_in_amount <= balance) {
         events::withdraw<CoinIn, SamCoin>(
             fee,
             sam_value,
             coin_in_amount,
-            tx_context::sender(ctx),
+            ctx.sender(),
             vector[],
             vector[],
-            coin_in_amount,
+            idle_served,
         );
 
-        return (coin_in_balance, requests, vector[])
+        return (coin_in_balance, vector[], vector[])
     };
 
     let total_available_liquidity = liquidity.fold!(fixed18::zero(), |acc, protocol_liquidity| {
@@ -234,22 +225,43 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     // Absorb sub-unit rounding drift between the exchange-rate accounting and the protocols' actual
     // holdings: cap the protocol-sourced amount at what is actually available so accumulated rounding
     // can never brick the final withdrawal. A genuine liquidity shortfall (far beyond rounding dust)
-    // still aborts.
+    // still aborts. When the tolerance fires, the withdrawing user absorbs the clamped difference
+    // (up to ~0.001% + 100 base units) — their shares were already burned for the full amount.
     if (remaining > available_u64) {
         assert!(
             remaining - available_u64 <= remaining / 100_000 + 100,
             errors::insufficient_liquidity!(),
         );
         remaining = available_u64;
+
+        // The whole shortfall was rounding dust against empty protocols: nothing to source, and the
+        // weight math below would divide by a zero total. Settle with the idle-served part alone.
+        if (remaining == 0) {
+            events::withdraw<CoinIn, SamCoin>(
+                fee,
+                sam_value,
+                coin_in_amount,
+                ctx.sender(),
+                vector[],
+                vector[],
+                idle_served,
+            );
+
+            return (coin_in_balance, vector[], vector[])
+        };
     };
 
+    let n = liquidity.length();
     let mut total_weight = fixed18::zero();
     let mut weights = vector[];
+    // Each protocol's withdrawable liquidity in base units, converted once and reused by every pass.
+    let mut avail_u64 = vector[];
 
-    liquidity.do!(|protocol_liquidity| {
-        let liquidity_ratio = protocol_liquidity
-            .available_liquidity()
-            .div_up(total_available_liquidity);
+    liquidity.do_ref!(|protocol_liquidity| {
+        let available = protocol_liquidity.available_liquidity();
+        avail_u64.push_back(available.to_u64_up(decimals));
+
+        let liquidity_ratio = available.div_up(total_available_liquidity);
 
         let apr = {
             let apr = protocol_liquidity.apr();
@@ -267,7 +279,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         weights.push_back(combined_weight);
     });
 
-    let n = liquidity.length();
     let mut amounts = vector[];
 
     // Pass 1: assign each protocol its APR/liquidity-weighted share, capped by what it can actually
@@ -275,7 +286,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     let mut i = 0;
     while (i < n) {
         let share = (*weights.borrow(i)).div_up(total_weight);
-        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
+        let available = *avail_u64.borrow(i);
         let want = share.mul_up(fixed18::u64_to_fixed18(remaining, decimals)).to_u64_up(decimals);
         let take = min_u64(min_u64(want, available), remaining);
         amounts.push_back(take);
@@ -288,8 +299,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     // to cover the withdrawal, so this always drives `remaining` to zero.
     i = 0;
     while (i < n && remaining > 0) {
-        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
-        let spare = available - *amounts.borrow(i);
+        let spare = *avail_u64.borrow(i) - *amounts.borrow(i);
         let take = min_u64(spare, remaining);
         *amounts.borrow_mut(i) = *amounts.borrow(i) + take;
         remaining = remaining - take;
@@ -298,28 +308,37 @@ public(package) fun withdraw<CoinIn, SamCoin>(
 
     assert!(remaining == 0, errors::insufficient_liquidity!());
 
-    // Withdraw requests that settle the user's redemption.
+    // Withdraw requests that settle the user's redemption; the event vectors are built in the same
+    // pass instead of re-walking the requests afterwards.
+    let mut requests = vector[];
+    let mut ev_protocols = vector[];
+    let mut ev_amounts = vector[];
     i = 0;
     while (i < n) {
         let amt = *amounts.borrow(i);
         if (amt > 0) {
-            requests.push_back(wdr::new(amt, liquidity.borrow(i).witness_type_name()));
+            let witness = liquidity.borrow(i).witness_type_name();
+            requests.push_back(wdr::new(amt, witness));
+            ev_protocols.push_back(witness);
+            ev_amounts.push_back(amt);
         };
         i = i + 1;
     };
 
-    let (idle_buffer_bps, _, _) = get_allocation_config(state);
-    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
+    let buffer = state.idle_buffer_target();
     let mut reclaims = vector[];
     let mut topped = 0;
     i = 0;
     while (i < n && topped < buffer) {
-        let available = liquidity.borrow(i).available_liquidity().to_u64_up(decimals);
-        let leftover = available - *amounts.borrow(i);
+        let leftover = *avail_u64.borrow(i) - *amounts.borrow(i);
         let take = min_u64(leftover, buffer - topped);
         if (take >= MIN_DEPLOY) {
             reclaims.push_back(
-                rbr::new<CoinIn>(take, option::some(liquidity.borrow(i).witness_type_name()), option::none()),
+                rbr::new<CoinIn>(
+                    take,
+                    option::some(liquidity.borrow(i).witness_type_name()),
+                    option::none(),
+                ),
             );
             topped = topped + take;
         };
@@ -330,10 +349,10 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         fee,
         sam_value,
         coin_in_amount,
-        tx_context::sender(ctx),
-        requests.map_ref!(|request| request.get_witness()),
-        requests.map_ref!(|request| request.get_coin_amount()),
-        coin_in_balance.value(),
+        ctx.sender(),
+        ev_protocols,
+        ev_amounts,
+        idle_served,
     );
 
     (coin_in_balance, requests, reclaims)
@@ -348,33 +367,34 @@ public(package) fun rebalance<CoinIn, SamCoin>(
 ): vector<RebalanceRequest<CoinIn>> {
     assert!(!state.paused, errors::protocol_paused!());
 
+    let n = from_protocols.length();
+
     assert!(
-        from_protocols.length() == to_protocols.length() && 
-        from_protocols.length() == amounts.length(),
+        n == to_protocols.length() && n == amounts.length(),
         errors::vector_length_mismatch!(),
     );
 
-    let registry = state.registry.borrow();
+    let registry = &state.registry;
     let mut requests = vector[];
     let decimals = state.decimals;
 
     let mut i = 0;
 
-    while (i < from_protocols.length()) {
+    while (i < n) {
         let from_protocol = *from_protocols.borrow(i);
         let to_protocol = *to_protocols.borrow(i);
         let amount = *amounts.borrow(i);
 
         assert!(amount > 0, errors::zero_coin_value!());
 
-        if (option::is_some(&from_protocol)) {
+        if (from_protocol.is_some()) {
             assert!(
                 registry.contains_type_name(*from_protocol.borrow()),
                 errors::rebalance_witness_mismatch!(),
             );
         };
 
-        if (option::is_some(&to_protocol)) {
+        if (to_protocol.is_some()) {
             assert!(
                 registry.contains_type_name(*to_protocol.borrow()),
                 errors::rebalance_witness_mismatch!(),
@@ -401,7 +421,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
         from_protocols,
         to_protocols,
         amounts,
-        tx_context::sender(ctx),
+        ctx.sender(),
     );
 
     requests
@@ -436,7 +456,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     if (n == 0) return requests;
 
     let decimals = state.decimals;
-    let (idle_buffer_bps, max_exposure_bps, max_depth_bps) = get_allocation_config(state);
+    let (_, max_exposure_bps, max_depth_bps) = get_allocation_config(state);
 
     // Per-protocol current deployed (withdrawable) and total learned APR.
     let mut current = vector[];
@@ -454,7 +474,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     // deployed total, so the net is a reclaim from protocols back into idle to refill the buffer.
     let idle = state.balance.value();
     let total = idle + total_current;
-    let buffer = (((state.total_coin_in as u128) * (idle_buffer_bps as u128)) / 10_000) as u64;
+    let buffer = state.idle_buffer_target();
     let pool = if (total > buffer) total - buffer else 0;
     if (pool == 0) return requests;
 
@@ -590,6 +610,13 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
     state.balance.join(reclaimed);
 }
 
+/// The idle-buffer target in base units: `idle_buffer_bps` of the vault total.
+fun idle_buffer_target<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
+    let buffer =
+        ((state.total_coin_in as u128) * (state.allocation_config.idle_buffer_bps as u128)) / 10_000;
+    buffer as u64
+}
+
 /// Fold harvested or vested `CoinIn` into the vault: lift the exchange rate, join the balance, and update
 /// the liquidity accounting. `fee` is the protocol fee already taken from the source; it is only reported
 /// in the event. With no shares outstanding, lifting the rate would let the next depositor capture the
@@ -618,7 +645,7 @@ public(package) fun consume_protocol_earnings<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     ptr: ProtocolRequest<CoinIn>,
 ): vector<ProtocolLiquidity> {
-    let (mut earnings, approvals) = state.registry.borrow_mut().consume(ptr);
+    let (mut earnings, approvals) = state.registry.consume(ptr);
 
     let earnings_fee = state.fee_config.protocol().calc_up(earnings.value());
     state.fees.add_protocol(earnings.split(earnings_fee));
@@ -687,12 +714,14 @@ public(package) fun consume_withdraw<CoinIn, SamCoin>(
         state.deployed_liquidity.sub(fixed18::u64_to_fixed18(coin_in.value(), state.decimals));
 
     let fee = state.fee_config.withdraw().calc_up(coin_in.value());
-    state.fees.add_withdraw(coin_in.split(fee));
+    if (fee > 0) {
+        state.fees.add_withdraw(coin_in.split(fee));
+    };
 
     events::protocol_withdraw<CoinIn, SamCoin>(
         fee,
         coin_in.value(),
-        tx_context::sender(ctx),
+        ctx.sender(),
         witness,
         coin_in.value(),
     );
@@ -709,7 +738,7 @@ public(package) fun approve_protocol_request<Witness: drop, CoinIn, SamCoin>(
     earnings: Balance<CoinIn>,
     witness: Witness,
 ) {
-    state.registry.borrow_mut().approve_request(ptr, witness, available, depth, apr, earnings)
+    state.registry.approve_request(ptr, witness, available, depth, apr, earnings)
 }
 
 // === View Functions ===
@@ -719,7 +748,7 @@ public(package) fun decimals<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin
     state.decimals
 }
 
-/// The configured `(idle_buffer_bps, max_exposure_bps)` allocation parameters.
+/// The configured `(idle_buffer_bps, max_exposure_bps, max_depth_bps)` allocation parameters.
 public(package) fun get_allocation_config<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): (u64, u64, u64) {
@@ -735,7 +764,7 @@ public(package) fun paused<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>)
 }
 
 public(package) fun balance<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
-    balance::value(&state.balance)
+    state.balance.value()
 }
 
 public(package) fun total_coin_in<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
@@ -820,7 +849,7 @@ public(package) fun update_protocol_fee<CoinIn, SamCoin>(
 public(package) fun register_protocol<CoinIn, SamCoin, Witness>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
 ) {
-    state.registry.borrow_mut().add<Witness>();
+    state.registry.add<Witness>();
 }
 
 public(package) fun unregister_protocol<CoinIn, SamCoin, Witness>(
@@ -836,7 +865,7 @@ public(package) fun unregister_protocol<CoinIn, SamCoin, Witness>(
     assert!(ptr.available_of<CoinIn, Witness>().is_zero(), errors::protocol_still_funded!());
     // Fold any harvested earnings and validate the full approval set before mutating the registry.
     state.consume_protocol_earnings(ptr);
-    state.registry.borrow_mut().remove<Witness>();
+    state.registry.remove<Witness>();
 }
 
 public(package) fun withdraw_all_fees<CoinIn, SamCoin>(
@@ -850,26 +879,26 @@ public(package) fun withdraw_all_fees<CoinIn, SamCoin>(
 public(package) fun get_registry<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): &ProtocolRegistry {
-    state.registry.borrow()
+    &state.registry
 }
 
 public(package) fun get_treasury<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): &SamTreasury<SamCoin> {
-    state.treasury.borrow()
+    &state.treasury
 }
 
 public(package) fun refresh_metadata<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     currency: &Currency<SamCoin>,
 ) {
-    *state.metadata.borrow_mut() = sam_coin_metadata::new(currency);
+    state.metadata = sam_coin_metadata::new(currency);
 }
 
 public(package) fun get_metadata<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): &SamMetadata {
-    state.metadata.borrow()
+    &state.metadata
 }
 
 // === Test Only Functions ===
@@ -878,21 +907,21 @@ public(package) fun get_metadata<CoinIn, SamCoin>(
 public(package) fun mut_registry<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
 ): &mut ProtocolRegistry {
-    state.registry.borrow_mut()
+    &mut state.registry
 }
 
 #[test_only]
 public(package) fun mut_treasury<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
 ): &mut SamTreasury<SamCoin> {
-    state.treasury.borrow_mut()
+    &mut state.treasury
 }
 
 #[test_only]
 public(package) fun mut_metadata<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
 ): &mut SamMetadata {
-    state.metadata.borrow_mut()
+    &mut state.metadata
 }
 
 #[test_only]

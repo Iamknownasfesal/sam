@@ -54,6 +54,10 @@ public struct NaviWitness<phantom SamCoin>() has drop;
 public struct NaviAdapter<phantom CoinIn, phantom SamCoin> has key, store {
     id: UID,
     coin_in: u64,
+    // Withdraw over-delivery dust, held as raw `CoinIn` until the next harvest folds it into earnings.
+    // Re-depositing it into NAVI instead would risk a minimum-deposit abort on the withdrawal path
+    // (NAVI's sources are closed, so dust tolerance cannot be verified).
+    dust: Balance<CoinIn>,
     account_cap: AccountCap,
     /// NAVI reserve asset id (native USDC = 10, SUI = 0).
     asset: u8,
@@ -66,8 +70,11 @@ public struct NaviAdapter<phantom CoinIn, phantom SamCoin> has key, store {
     reward_rule_table: Table<TypeName, vector<address>>,
     mid_pool: ID,
     min_reward_redeem: u64,
-    // Base lending APR learned from the supply index (routing weight only, never valuation).
+    // Base lending APR learned from the supply index (routing weight only, never valuation), with the
+    // index value + sync time the learning is measured against.
     apr: u256,
+    apr_ratio: u256,
+    apr_sync_ms: u64,
     // Reward-emission APR accounting: `reward_flow` accumulates the realized value (swapped to CoinIn) of
     // rewards harvested since `reward_sync_ms`; `reward_apr` is the last value annualized from it. Folded
     // into `apr` at `end_approve` so routing reflects total APY (base + rewards).
@@ -97,6 +104,7 @@ public fun new<CoinIn, SamCoin>(
     transfer::public_share_object(NaviAdapter<CoinIn, SamCoin> {
         id: object::new(ctx),
         coin_in: 0,
+        dust: balance::zero(),
         account_cap: lending::create_account(ctx),
         asset,
         reward_pool_table: table::new(ctx),
@@ -105,6 +113,8 @@ public fun new<CoinIn, SamCoin>(
         mid_pool,
         min_reward_redeem: DEFAULT_MIN_REWARD_REDEEM,
         apr: 0,
+        apr_ratio: 0,
+        apr_sync_ms: 0,
         reward_flow: 0,
         reward_apr: 0,
         reward_sync_ms: 0,
@@ -229,30 +239,14 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let amount = withdraw_request.get_coin_amount();
-
-    self.coin_in = self.coin_in - amount;
-
-    let redeemed = incentive_v3::withdraw_with_account_cap(
+    let redeemed = self.redeem_exact(
+        amount,
         clock,
         oracle,
         storage,
         pool,
-        self.asset,
-        amount,
         incentive_v2,
         incentive_v3,
-        &self.account_cap,
-    );
-
-    let redeemed = self.redeposit_excess(
-        redeemed,
-        amount,
-        clock,
-        storage,
-        pool,
-        incentive_v2,
-        incentive_v3,
-        ctx,
     );
 
     state.fill_withdraw_request(
@@ -281,7 +275,37 @@ public fun withdraw_rbr<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let amount = rebalance_request.amount();
+    let redeemed = self.redeem_exact(
+        amount,
+        clock,
+        oracle,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+    );
 
+    state.fill_rebalance_request(
+        rebalance_request,
+        redeemed,
+        NaviWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
+/// Withdraw exactly `amount` from the NAVI reserve, untrack it from `coin_in`, and cap the delivery at
+/// `amount` (any unstake over-delivery is re-deposited). Shared by both non-staked request fills.
+fun redeem_exact<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    amount: u64,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+): Balance<CoinIn> {
     self.coin_in = self.coin_in - amount;
 
     let redeemed = incentive_v3::withdraw_with_account_cap(
@@ -296,24 +320,7 @@ public fun withdraw_rbr<CoinIn, SamCoin>(
         &self.account_cap,
     );
 
-    let redeemed = self.redeposit_excess(
-        redeemed,
-        amount,
-        clock,
-        storage,
-        pool,
-        incentive_v2,
-        incentive_v3,
-        ctx,
-    );
-
-    state.fill_rebalance_request(
-        rebalance_request,
-        redeemed,
-        NaviWitness<SamCoin>(),
-        av,
-        ctx,
-    )
+    self.buffer_excess(redeemed, amount)
 }
 
 /// Open an approval for a non-staked reserve: learn the realized APR on-chain from NAVI's supply index,
@@ -352,31 +359,15 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let amount = withdraw_request.get_coin_amount();
-
-    self.coin_in = self.coin_in - amount;
-
-    let redeemed = incentive_v3::withdraw_with_account_cap_v2(
+    let redeemed = self.redeem_exact_sui(
+        amount,
         clock,
         oracle,
         storage,
         pool,
-        self.asset,
-        amount,
         incentive_v2,
         incentive_v3,
-        &self.account_cap,
         system_state,
-        ctx,
-    );
-
-    let redeemed = self.redeposit_excess(
-        redeemed,
-        amount,
-        clock,
-        storage,
-        pool,
-        incentive_v2,
-        incentive_v3,
         ctx,
     );
 
@@ -407,7 +398,41 @@ public fun withdraw_rbr_sui<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let amount = rebalance_request.amount();
+    let redeemed = self.redeem_exact_sui(
+        amount,
+        clock,
+        oracle,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        system_state,
+        ctx,
+    );
 
+    state.fill_rebalance_request(
+        rebalance_request,
+        redeemed,
+        NaviWitness<SamCoin>(),
+        av,
+        ctx,
+    )
+}
+
+/// Staked-reserve (SUI) variant of `redeem_exact`: withdraws through the unstake flow. Shared by both
+/// staked request fills.
+fun redeem_exact_sui<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    amount: u64,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    system_state: &mut SuiSystemState,
+    ctx: &mut TxContext,
+): Balance<CoinIn> {
     self.coin_in = self.coin_in - amount;
 
     let redeemed = incentive_v3::withdraw_with_account_cap_v2(
@@ -424,24 +449,7 @@ public fun withdraw_rbr_sui<CoinIn, SamCoin>(
         ctx,
     );
 
-    let redeemed = self.redeposit_excess(
-        redeemed,
-        amount,
-        clock,
-        storage,
-        pool,
-        incentive_v2,
-        incentive_v3,
-        ctx,
-    );
-
-    state.fill_rebalance_request(
-        rebalance_request,
-        redeemed,
-        NaviWitness<SamCoin>(),
-        av,
-        ctx,
-    )
+    self.buffer_excess(redeemed, amount)
 }
 
 /// Open an approval for the staked SUI reserve: learns the realized APR on-chain and harvests the accrued
@@ -576,21 +584,23 @@ fun redeem_growth<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
 ): Balance<CoinIn> {
     let growth = self.learn_and_growth(storage, pool, clock);
-    if (growth == 0) {
-        return balance::zero<CoinIn>()
-    };
 
-    incentive_v3::withdraw_with_account_cap(
-        clock,
-        oracle,
-        storage,
-        pool,
-        self.asset,
-        growth,
-        incentive_v2,
-        incentive_v3,
-        &self.account_cap,
-    )
+    // Any withdraw over-delivery dust buffered since the last harvest is folded into this one.
+    let mut earnings = self.dust.withdraw_all();
+    if (growth > 0) {
+        earnings.join(incentive_v3::withdraw_with_account_cap(
+            clock,
+            oracle,
+            storage,
+            pool,
+            self.asset,
+            growth,
+            incentive_v2,
+            incentive_v3,
+            &self.account_cap,
+        ));
+    };
+    earnings
 }
 
 fun redeem_growth_sui<CoinIn, SamCoin>(
@@ -605,23 +615,25 @@ fun redeem_growth_sui<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
     let growth = self.learn_and_growth(storage, pool, clock);
-    if (growth == 0) {
-        return balance::zero<CoinIn>()
-    };
 
-    incentive_v3::withdraw_with_account_cap_v2(
-        clock,
-        oracle,
-        storage,
-        pool,
-        self.asset,
-        growth,
-        incentive_v2,
-        incentive_v3,
-        &self.account_cap,
-        system_state,
-        ctx,
-    )
+    // Any withdraw over-delivery dust buffered since the last harvest is folded into this one.
+    let mut earnings = self.dust.withdraw_all();
+    if (growth > 0) {
+        earnings.join(incentive_v3::withdraw_with_account_cap_v2(
+            clock,
+            oracle,
+            storage,
+            pool,
+            self.asset,
+            growth,
+            incentive_v2,
+            incentive_v3,
+            &self.account_cap,
+            system_state,
+            ctx,
+        ));
+    };
+    earnings
 }
 
 /// Claim this reserve's reward emissions of `RewardCoin` and swap them to `CoinIn` via a 2-hop Cetus
@@ -775,34 +787,19 @@ fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
 }
 
 /// Cap `redeemed` to exactly `amount` for the request fill. NAVI's amount-denominated withdraw should
-/// return at most `amount`, but an unstake can in principle return more; re-deposit any excess into the
-/// position (kept as untracked yield, harvested next cycle) so an over-delivery can never trip the
-/// `<= amount` fill assert and brick withdrawals from the reserve.
-fun redeposit_excess<CoinIn, SamCoin>(
-    self: &NaviAdapter<CoinIn, SamCoin>,
+/// return at most `amount`, but an unstake can in principle return more; the excess is buffered on the
+/// adapter and folded into the next harvest's earnings, so an over-delivery can never trip the
+/// `<= amount` fill assert and brick withdrawals from the reserve. (Re-depositing it into NAVI would
+/// risk a minimum-deposit abort instead.)
+fun buffer_excess<CoinIn, SamCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
     mut redeemed: Balance<CoinIn>,
     amount: u64,
-    clock: &Clock,
-    storage: &mut Storage,
-    pool: &mut Pool<CoinIn>,
-    incentive_v2: &mut IncentiveV2,
-    incentive_v3: &mut Incentive,
-    ctx: &mut TxContext,
 ): Balance<CoinIn> {
     if (redeemed.value() <= amount) return redeemed;
 
     let excess_value = redeemed.value() - amount;
-    let excess = redeemed.split(excess_value);
-    incentive_v3::deposit_with_account_cap(
-        clock,
-        storage,
-        pool,
-        self.asset,
-        excess.into_coin(ctx),
-        incentive_v2,
-        incentive_v3,
-        &self.account_cap,
-    );
+    self.dust.join(redeemed.split(excess_value));
     redeemed
 }
 
@@ -830,7 +827,16 @@ fun learn_and_growth<CoinIn, SamCoin>(
     let current_value = pool::unnormal_amount(pool, ray_mul(scaled_supply, supply_index) as u64);
 
     let now = clock.timestamp_ms();
-    self.apr = apr::update_apr_from_ratio(&mut self.id, self.apr, supply_index, now);
+    let (apr, apr_ratio, apr_sync_ms) = apr::update_apr_from_ratio(
+        self.apr,
+        self.apr_ratio,
+        self.apr_sync_ms,
+        supply_index,
+        now,
+    );
+    self.apr = apr;
+    self.apr_ratio = apr_ratio;
+    self.apr_sync_ms = apr_sync_ms;
 
     if (current_value <= self.coin_in) 0 else current_value - self.coin_in
 }
