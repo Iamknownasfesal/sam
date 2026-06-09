@@ -54,10 +54,22 @@ public fun new_and_transfer<T>(
     transfer::public_transfer(acl.new_admin(super_admin, ctx), new_admin);
 }
 
+/// Revoke an admin. `old_admin` is the Admin *object's* id (the address emitted in the `NewAdmin` event),
+/// NOT the holder's wallet — `sign_in` authorizes by the Admin object id, so revocation keys on the same
+/// value. Use this to revoke an admin you do not hold; aborts if `old_admin` is not currently an admin.
 public fun revoke<T>(acl: &mut ACL<T>, _: &SuperAdmin<T>, old_admin: address) {
     acl.admins.remove(&old_admin);
 
     events::revoke_admin(old_admin);
+}
+
+/// Convenience revoke for an Admin object you hold a reference to: revokes by its object id (the same key
+/// `new_admin` recorded), avoiding the address/id confusion. The object continues to exist but `sign_in`
+/// will fail for it once revoked.
+public fun revoke_with_cap<T>(acl: &mut ACL<T>, _: &SuperAdmin<T>, admin: &Admin<T>) {
+    acl.admins.remove(&admin.id.to_address());
+
+    events::revoke_admin(admin.id.to_address());
 }
 
 public fun is_admin<T>(acl: &ACL<T>, admin: address): bool {
@@ -76,6 +88,8 @@ public fun destroy_admin<T>(acl: &mut ACL<T>, admin: Admin<T>) {
     if (acl.admins.contains(&id.to_address())) {
         acl.admins.remove(&id.to_address())
     };
+
+    events::destroy_admin(id.to_address());
 
     id.delete();
 }
@@ -115,6 +129,7 @@ public fun finish_transfer<T>(mut super_admin: SuperAdmin<T>, ctx: &mut TxContex
 // super admin
 public fun destroy<T>(super_admin: SuperAdmin<T>) {
     let SuperAdmin { id, .. } = super_admin;
+    events::destroy_super_admin(id.to_address());
     id.delete();
 }
 

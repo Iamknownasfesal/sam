@@ -19,6 +19,10 @@ public struct NewAdmin(address) has copy, drop;
 
 public struct RevokeAdmin(address) has copy, drop;
 
+public struct DestroyAdmin(address) has copy, drop;
+
+public struct DestroySuperAdmin(address) has copy, drop;
+
 public struct Deposit has copy, drop {
     fee_taken: u64,
     coin_in_amount: u64,
@@ -91,6 +95,14 @@ public(package) fun new_admin(admin: address) {
 
 public(package) fun revoke_admin(admin: address) {
     emit_event(RevokeAdmin(admin));
+}
+
+public(package) fun destroy_admin(admin: address) {
+    emit_event(DestroyAdmin(admin));
+}
+
+public(package) fun destroy_super_admin(super_admin: address) {
+    emit_event(DestroySuperAdmin(super_admin));
 }
 
 public(package) fun deposit<CoinIn, SamCoin>(

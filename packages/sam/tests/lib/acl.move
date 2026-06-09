@@ -78,6 +78,28 @@ fun test_revoke() {
 }
 
 #[test]
+fun test_revoke_with_cap() {
+    let mut dapp = deploy<A>();
+
+    dapp.tx!(|acl, super_admin_option, scenario| {
+        let super_admin = super_admin_option.borrow();
+
+        let admin = acl.new_admin(super_admin, scenario.ctx());
+        assert_eq!(acl.is_admin(admin.address()), true);
+
+        // Revoke by the held Admin object reference (keys on the same object id as new_admin).
+        acl.revoke_with_cap(super_admin, &admin);
+
+        assert_eq!(acl.admins().length(), 0);
+        assert_eq!(acl.is_admin(admin.address()), false);
+
+        acl.destroy_admin(admin);
+    });
+
+    dapp.end();
+}
+
+#[test]
 fun test_sign_in() {
     let mut dapp = deploy<A>();
 
