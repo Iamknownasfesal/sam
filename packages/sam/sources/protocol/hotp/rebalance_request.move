@@ -39,8 +39,12 @@ public(package) fun fill<CoinIn, Witness: drop>(
         errors::coin_value_mismatch!(),
     );
 
+    // Non-mutating witness check. The previous `extract()` consumed `from_witness` on the first fill, so a
+    // second (partial) fill aborted inside `Option::extract` instead of the intended witness/amount path
+    // and the request was wedged at the partial amount. Comparing without mutating keeps the source bound
+    // to its witness across calls, so a fill can be completed in one or several legs up to `amount`.
     assert!(
-        request.from_witness.extract() == type_name::with_defining_ids<Witness>(),
+        request.from_witness == option::some(type_name::with_defining_ids<Witness>()),
         errors::rebalance_witness_mismatch!(),
     );
 

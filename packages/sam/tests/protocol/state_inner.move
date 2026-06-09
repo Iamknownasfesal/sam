@@ -2114,6 +2114,67 @@ fun test_reclaim_without_fill_does_not_corrupt_accounting() {
     dapp.end_with_adapters();
 }
 
+#[test, expected_failure(abort_code = errors::EProtocolStillFunded, location = sam::state_inner)]
+// Removing a protocol that still reports withdrawable liquidity must abort: it would otherwise fall out
+// of every approval snapshot and strand those funds outside the registry.
+fun test_unregister_funded_protocol_aborts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, _b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+        sam_coin.burn_for_testing();
+
+        // Deploy 500M into A so it holds withdrawable liquidity.
+        let from = vector[option::none()];
+        let to = vector[option::some(type_name::with_defining_ids<ProtocolA>())];
+        let mut deploy = state.rebalance(from, to, vector[500_000_000], scenario.ctx());
+        a_adapter.balance.join(state.allocate_to_protocol(deploy.pop_back(), ProtocolA {}));
+        a_adapter.available = fixed18::u64_to_fixed18(500_000_000, 9);
+        deploy.destroy_empty();
+
+        let mut ptr = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolB {}, fixed18::zero(), fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+
+        // A still holds 500M -> abort.
+        state.unregister_protocol<BTC, SAM_BTC, ProtocolA>(ptr);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// A protocol reporting zero available liquidity can be unregistered; it leaves the registry cleanly.
+fun test_unregister_empty_protocol_succeeds() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _a_adapter, _b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+        sam_coin.burn_for_testing();
+
+        // Nothing deployed: A reports zero available.
+        let mut ptr = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(&mut ptr, ProtocolA {}, fixed18::zero(), fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolB {}, fixed18::zero(), fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+
+        assert_eq!(state.get_registry().length(), 2);
+        state.unregister_protocol<BTC, SAM_BTC, ProtocolA>(ptr);
+        assert_eq!(state.get_registry().length(), 1);
+        assert_eq!(state.get_registry().contains<ProtocolB>(), true);
+        assert_eq!(state.get_registry().contains<ProtocolA>(), false);
+    });
+
+    dapp.end_with_adapters();
+}
+
 macro fun tx($dapp: &mut Dapp, $f: |&SamStateV1<BTC, SAM_BTC>, &Scenario|) {
     let dapp = $dapp;
 

@@ -119,6 +119,15 @@ public(package) fun available_liquidity(liquidity: &ProtocolLiquidity): Fixed18 
     liquidity.available
 }
 
+/// The `available` (withdrawable) liquidity this request's approval cycle reported for `Witness`. Used to
+/// gate `unregister_protocol` so a protocol that still holds reachable funds can't be dropped from the
+/// registry. Aborts if the protocol was not approved in this request.
+public(package) fun available_of<CoinIn, Witness>(request: &ProtocolRequest<CoinIn>): Fixed18 {
+    let key = type_name::with_defining_ids<Witness>();
+    assert!(request.approvals.contains(&key), errors::protocol_approvals_mismatch!());
+    request.approvals.get(&key).available
+}
+
 public(package) fun depth(liquidity: &ProtocolLiquidity): Fixed18 {
     liquidity.depth
 }
