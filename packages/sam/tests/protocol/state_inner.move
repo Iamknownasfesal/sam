@@ -853,7 +853,9 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
         assert_eq!(requests.length(), 2);
 
         let mut request_b = requests.pop_back();
-        assert_eq!(request_b.get_coin_amount(), 300_000_000);
+        // The virtual-offset rounding leaves 1 unit of the protocol-sourced amount unredeemed (kept by
+        // the vault as the dead-share dust); here it lands on B, so B is asked for 1 less than 300M.
+        assert_eq!(request_b.get_coin_amount(), 299_999_999);
         let coin_in_b = protocol_b_adapter.balance.split(request_b.get_coin_amount());
         request_b.fill(coin_in_b, ProtocolB {});
         let mut request_a = requests.pop_back();
@@ -867,10 +869,12 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
         coin.join(coin_in_b);
         coin.join(coin_in_a);
 
-        assert_eq!(coin.value(), 1_000_600_000);
-        assert_eq!(state.total_coin_in(), 0);
+        // 1 unit stays in the vault (virtual-shares dust), so the full exit returns 1 less and leaves
+        // total_coin_in / deployed at 1 rather than exactly 0.
+        assert_eq!(coin.value(), 1_000_599_999);
+        assert_eq!(state.total_coin_in(), 1);
         assert_eq!(state.available_liquidity().to_u64(9), 0);
-        assert_eq!(state.deployed_liquidity().to_u64(9), 0);
+        assert_eq!(state.deployed_liquidity().to_u64(9), 1);
 
         requests.destroy_empty();
         coin.destroy_for_testing();
@@ -1128,7 +1132,8 @@ fun test_rebalance_withdraw_rebalance() {
         reclaims.destroy_empty();
 
         assert_eq!(requests.length(), 0);
-        assert_eq!(coin.value(), 110_050_000);
+        // Virtual-offset rounding redeems 1 unit less, leaving it idle in the vault.
+        assert_eq!(coin.value(), 110_049_999);
 
         requests.destroy_empty();
 
@@ -1159,10 +1164,11 @@ fun test_rebalance_withdraw_rebalance() {
         state.reclaim_from_protocol(request_b);
         state.reclaim_from_protocol(request_a);
 
-        assert_eq!(state.balance(), 453_450_000);
+        // The 1 unit not redeemed above stays idle, so balance/available/total are each 1 higher.
+        assert_eq!(state.balance(), 453_450_001);
         assert_eq!(state.deployed_liquidity().to_u64(9), 537_000_000);
-        assert_eq!(state.available_liquidity().to_u64(9), 453_450_000);
-        assert_eq!(state.total_coin_in(), 537_000_000 + 453_450_000);
+        assert_eq!(state.available_liquidity().to_u64(9), 453_450_001);
+        assert_eq!(state.total_coin_in(), 537_000_000 + 453_450_001);
 
         requests.destroy_empty();
         sam_coin.burn_for_testing();
