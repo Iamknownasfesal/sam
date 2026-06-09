@@ -11,6 +11,13 @@ import type { SamConfig, SuilendMarketConfig, VaultConfig } from './config.js';
 
 type Arg = TransactionObjectArgument;
 
+// Suilend rotates reward emission slots and reuses freed indices; the adapters pin a static reward index,
+// so once an emission rolls over a claim hits a now-None slot and aborts (option::borrow_mut, 262145),
+// bricking every deposit/withdraw/rebalance that touches the market. Until the adapters resolve the active
+// slot at call time, route every reward market through its no-reward approve path. The base lending yield
+// is still snapshotted and compounded; only the bonus reward claim is skipped.
+const HARVEST_REWARDS = false;
+
 function refs(config: SamConfig, vault: VaultConfig) {
   const o = vault;
   return {
@@ -75,9 +82,9 @@ function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: Su
     return;
   }
   const rw = m.reward;
-  if (rw.kind === 'lst') {
+  if (HARVEST_REWARDS && rw.kind === 'lst') {
     tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_lst`, typeArguments: [m.poolType, r.coinType, r.samCoinType, rw.rewardType], arguments: [...base, o(rw.cetusConfig), o(rw.lstInfo), o(r.SYS), o(rw.midPool), o(r.CLOCK), avs] });
-  } else if (rw.kind === 'cetus') {
+  } else if (HARVEST_REWARDS && rw.kind === 'cetus') {
     tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_reward`, typeArguments: [m.poolType, r.coinType, r.samCoinType, rw.rewardType, rw.midType], arguments: [...base, o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool), o(r.CLOCK), avs] });
   } else {
     tx.moveCall({ target: `${r.SUI}::flow::approve_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [...base, o(r.CLOCK), avs] });
@@ -101,7 +108,7 @@ export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, 
   // NAVI.
   if (r.staked) {
     tx.moveCall({ target: `${r.NAV}::flow::approve_navi_sui`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
-  } else if (vault.navi.rewards) {
+  } else if (HARVEST_REWARDS && vault.navi.rewards) {
     const rw = vault.navi.rewards;
     // vSUI emissions: claim vSUI and swap vSUI -> SUI -> USDC on Cetus once over the floor.
     tx.moveCall({
