@@ -21,6 +21,12 @@ const RATIO_MIN_ELAPSED_MS: u64 = 180_000;
 /// arbitrarily high; clamping keeps a transient spike from dominating the routing weight.
 const MAX_REWARD_APR: u256 = 5_000_000_000_000_000_000;
 
+/// Cap on a learned base APR (Fixed18): 1000%. The base APR is learned from a protocol's per-share ratio,
+/// which is normally monotonic and can't be jumped within the minimum window. But a discontinuous index
+/// step (bad-debt socialization, a migration, or a vendor accounting change) annualized over a short
+/// window could spike the routing weight without bound; clamping keeps one glitch from dominating routing.
+const MAX_BASE_APR: u256 = 10_000_000_000_000_000_000;
+
 public struct SyncKey() has copy, drop, store;
 public struct RatioKey() has copy, drop, store;
 
@@ -58,7 +64,9 @@ public fun update_apr_from_ratio(id: &mut UID, prev_apr: u256, current_ratio: u2
     let elapsed = now_ms - last_ms;
     let last = last_ratio(id);
     let apr = if (last > 0 && current_ratio > last) {
-        (current_ratio - last) * MS_PER_YEAR * FIXED18_BASE / (last * (elapsed as u256))
+        let raw = (current_ratio - last) * MS_PER_YEAR * FIXED18_BASE / (last * (elapsed as u256));
+        // Clamp so one discontinuous index step can't spike the routing weight without bound.
+        if (raw > MAX_BASE_APR) MAX_BASE_APR else raw
     } else {
         prev_apr
     };
