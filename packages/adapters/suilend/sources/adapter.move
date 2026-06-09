@@ -55,6 +55,9 @@ public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
     reward_flow: u64,
     reward_apr: u256,
     reward_sync_ms: u64,
+    // Position size the current reward window's `reward_flow` is annualized against, snapshotted when the
+    // window opens. Avoids inflating the reward APR when principal is withdrawn mid-window.
+    reward_principal: u64,
 }
 
 /// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
@@ -102,6 +105,7 @@ public fun new<Pool, CoinIn, SamCoin>(
         reward_flow: 0,
         reward_apr: 0,
         reward_sync_ms: 0,
+        reward_principal: 0,
     })
 }
 
@@ -369,16 +373,26 @@ public fun end_approve<Pool, CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let RewardHarvest { earnings, available, apr, depth } = harvest;
+    // Annualize the accumulated reward flow against the principal that *earned* it (snapshotted when the
+    // window opened), not the live coin_in. Otherwise withdrawing principal between harvests would shrink
+    // the denominator and inflate the reward-APR routing weight.
+    let prev_flow = self.reward_flow;
+    let prev_sync = self.reward_sync_ms;
     let (reward_apr, flow, sync_ms) = apr::accrue_reward(
         self.reward_apr,
         self.reward_flow,
-        self.coin_in,
+        self.reward_principal,
         self.reward_sync_ms,
         clock.timestamp_ms(),
     );
     self.reward_apr = reward_apr;
     self.reward_flow = flow;
     self.reward_sync_ms = sync_ms;
+    // On a genuine window (re)start — the first observation, or a computation that zeroed the flow —
+    // snapshot the principal the next window's flow will be annualized against.
+    if (prev_sync == 0 || (flow == 0 && prev_flow > 0)) {
+        self.reward_principal = self.coin_in;
+    };
 
     let total_apr = apr.add(fixed18::from_raw_u256(reward_apr));
     state.approve_protocol_request(
