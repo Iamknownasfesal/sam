@@ -5,7 +5,7 @@
 module sam_apr::apr_tests;
 
 use sam_apr::apr;
-use sui::test_utils::assert_eq;
+use sui::{test_scenario, test_utils::assert_eq};
 
 const MS_PER_YEAR: u64 = 31_536_000_000;
 
@@ -27,4 +27,27 @@ fun test_realized_guards() {
     assert_eq(apr::realized(7, 1_000, 2_000, 0, MS_PER_YEAR), 7);
     // window too short -> keep previous
     assert_eq(apr::realized(7, 1_000, 2_000, 1, 1_000), 7);
+}
+
+#[test]
+fun test_base_apr_clamped() {
+    let mut ts = test_scenario::begin(@0x1);
+    let mut id = object::new(ts.ctx());
+
+    // First observation just records the baseline ratio + sync time and keeps prev_apr.
+    let apr0 = apr::update_apr_from_ratio(&mut id, 0, 1_000_000_000_000_000_000, 1_000);
+    assert_eq(apr0, 0);
+
+    // A 1e12x ratio jump over a just-past-minimum (180s) window annualizes astronomically; it must be
+    // clamped to MAX_BASE_APR = 1000% (1e19 Fixed18) rather than dominating the routing weight.
+    let apr1 = apr::update_apr_from_ratio(
+        &mut id,
+        0,
+        1_000_000_000_000_000_000_000_000_000_000,
+        1_000 + 180_001,
+    );
+    assert_eq(apr1, 10_000_000_000_000_000_000);
+
+    object::delete(id);
+    ts.end();
 }
