@@ -74,6 +74,9 @@ public struct NaviAdapter<phantom CoinIn, phantom SamCoin> has key, store {
     reward_flow: u64,
     reward_apr: u256,
     reward_sync_ms: u64,
+    // Position size the current reward window's `reward_flow` is annualized against, snapshotted when the
+    // window opens. Avoids inflating the reward APR when principal is withdrawn mid-window.
+    reward_principal: u64,
 }
 
 /// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
@@ -108,6 +111,7 @@ public fun new<CoinIn, SamCoin>(
         reward_flow: 0,
         reward_apr: 0,
         reward_sync_ms: 0,
+        reward_principal: 0,
     })
 }
 
@@ -244,6 +248,17 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
         &self.account_cap,
     );
 
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
+    );
+
     state.fill_withdraw_request(
         withdraw_request,
         redeemed,
@@ -283,6 +298,17 @@ public fun withdraw_rbr<CoinIn, SamCoin>(
         incentive_v2,
         incentive_v3,
         &self.account_cap,
+    );
+
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
     );
 
     state.fill_rebalance_request(
@@ -347,6 +373,17 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
         ctx,
     );
 
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        ctx,
+    );
+
     state.fill_withdraw_request(
         withdraw_request,
         redeemed,
@@ -388,6 +425,17 @@ public fun withdraw_rbr_sui<CoinIn, SamCoin>(
         incentive_v3,
         &self.account_cap,
         system_state,
+        ctx,
+    );
+
+    let redeemed = self.redeposit_excess(
+        redeemed,
+        amount,
+        clock,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
         ctx,
     );
 
@@ -470,16 +518,26 @@ public fun end_approve<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let RewardHarvest { earnings, available, apr, depth } = harvest;
+    // Annualize the accumulated reward flow against the principal that *earned* it (snapshotted when the
+    // window opened), not the live coin_in. Otherwise withdrawing principal between harvests would shrink
+    // the denominator and inflate the reward-APR routing weight.
+    let prev_flow = self.reward_flow;
+    let prev_sync = self.reward_sync_ms;
     let (reward_apr, flow, sync_ms) = apr::accrue_reward(
         self.reward_apr,
         self.reward_flow,
-        self.coin_in,
+        self.reward_principal,
         self.reward_sync_ms,
         clock.timestamp_ms(),
     );
     self.reward_apr = reward_apr;
     self.reward_flow = flow;
     self.reward_sync_ms = sync_ms;
+    // On a genuine window (re)start — the first observation, or a computation that zeroed the flow —
+    // snapshot the principal the next window's flow will be annualized against.
+    if (prev_sync == 0 || (flow == 0 && prev_flow > 0)) {
+        self.reward_principal = self.coin_in;
+    };
 
     let total_apr = apr.add(fixed18::from_raw_u256(reward_apr));
     state.approve_protocol_request(
@@ -728,6 +786,37 @@ fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
         return
     };
     df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
+}
+
+/// Cap `redeemed` to exactly `amount` for the request fill. NAVI's amount-denominated withdraw should
+/// return at most `amount`, but an unstake can in principle return more; re-deposit any excess into the
+/// position (kept as untracked yield, harvested next cycle) so an over-delivery can never abort the fill.
+fun redeposit_excess<CoinIn, SamCoin>(
+    self: &NaviAdapter<CoinIn, SamCoin>,
+    mut redeemed: Balance<CoinIn>,
+    amount: u64,
+    clock: &Clock,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    ctx: &mut TxContext,
+): Balance<CoinIn> {
+    if (redeemed.value() <= amount) return redeemed;
+
+    let excess_value = redeemed.value() - amount;
+    let excess = redeemed.split(excess_value);
+    incentive_v3::deposit_with_account_cap(
+        clock,
+        storage,
+        pool,
+        self.asset,
+        excess.into_coin(ctx),
+        incentive_v2,
+        incentive_v3,
+        &self.account_cap,
+    );
+    redeemed
 }
 
 /// `table::add` aborts on a duplicate key, so replace any existing entry before inserting.
