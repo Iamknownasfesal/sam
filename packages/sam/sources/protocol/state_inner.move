@@ -243,9 +243,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         remaining = available_u64;
     };
 
-    state.deployed_liquidity =
-        state.deployed_liquidity.sub(fixed18::u64_to_fixed18(remaining, decimals));
-
     let mut total_weight = fixed18::zero();
     let mut weights = vector[];
 
@@ -321,9 +318,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         let leftover = available - *amounts.borrow(i);
         let take = min_u64(leftover, buffer - topped);
         if (take >= MIN_DEPLOY) {
-            let take_f = fixed18::u64_to_fixed18(take, decimals);
-            state.deployed_liquidity = state.deployed_liquidity.sub(take_f);
-            state.available_liquidity = state.available_liquidity.add(take_f);
             reclaims.push_back(
                 rbr::new<CoinIn>(take, option::some(liquidity.borrow(i).witness_type_name()), option::none()),
             );
@@ -396,11 +390,6 @@ public(package) fun rebalance<CoinIn, SamCoin>(
             state.deployed_liquidity = state.deployed_liquidity.add(amount_fixed18);
 
             request.fill_idle(state.balance.split(amount));
-        };
-
-        if (to_protocol.is_none()) {
-            state.deployed_liquidity = state.deployed_liquidity.sub(amount_fixed18);
-            state.available_liquidity = state.available_liquidity.add(amount_fixed18);
         };
 
         requests.push_back(request);
@@ -561,9 +550,6 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         if (sup >= MIN_DEPLOY) {
             let amount = min_u64(idle_demand, sup);
             let source = liquidity.borrow(src).witness_type_name();
-            let amt_f = fixed18::u64_to_fixed18(amount, decimals);
-            state.deployed_liquidity = state.deployed_liquidity.sub(amt_f);
-            state.available_liquidity = state.available_liquidity.add(amt_f);
             requests.push_back(rbr::new<CoinIn>(amount, option::some(source), option::none()));
             ev_from.push_back(option::some(source));
             ev_to.push_back(option::none());
@@ -595,7 +581,13 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
 ) {
     assert!(!state.paused, errors::protocol_paused!());
 
-    state.balance.join(request.consume_idle());
+    // Settle the counters against the amount actually reclaimed (zero for an unfilled request), keeping
+    // them tied to real fund movement rather than the requested amount.
+    let reclaimed = request.consume_idle();
+    let reclaimed_f = fixed18::u64_to_fixed18(reclaimed.value(), state.decimals);
+    state.deployed_liquidity = state.deployed_liquidity.sub(reclaimed_f);
+    state.available_liquidity = state.available_liquidity.add(reclaimed_f);
+    state.balance.join(reclaimed);
 }
 
 /// Fold harvested or vested `CoinIn` into the vault: lift the exchange rate, join the balance, and update
@@ -688,6 +680,11 @@ public(package) fun consume_withdraw<CoinIn, SamCoin>(
     assert!(!state.paused, errors::protocol_paused!());
 
     let (mut coin_in, witness) = request.consume();
+
+    // Settle deployed_liquidity against the gross amount the protocol actually returned (before fee),
+    // tying the counter to real movement rather than the requested amount.
+    state.deployed_liquidity =
+        state.deployed_liquidity.sub(fixed18::u64_to_fixed18(coin_in.value(), state.decimals));
 
     let fee = state.fee_config.withdraw().calc_up(coin_in.value());
     state.fees.add_withdraw(coin_in.split(fee));

@@ -1910,23 +1910,45 @@ fun test_state_updates_after_multiple_operations() {
         );
 
         let liquidity = state.consume_protocol_earnings(protocol_request);
-        let (coin, requests, reclaims) = state.withdraw(
+        let (mut coin, mut requests, mut reclaims) = state.withdraw(
             sam_coin.split(500_000_000, scenario.ctx()),
             liquidity,
             scenario.ctx(),
         );
-        // The withdraw drained idle (200M) and pulled 300M from protocols, then planned a 50M reclaim
-        // (5% buffer of the 1B post-withdraw total) to refill idle: deployed drops by 300M + 50M and
-        // available rises by the 50M top-up. The reclaim balance lands in idle once settled.
+        // The withdraw drains idle (200M), pulls 300M from protocols, and plans a 50M reclaim (5% buffer
+        // of the 1B post-withdraw total). Counters settle as each request is consumed, so settle them
+        // all before asserting.
         assert_eq!(reclaims.length(), 1);
-        destroy(reclaims);
 
-        assert_eq!(state.balance(), 0);
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            let amt = req.get_coin_amount();
+            if (req.get_witness() == type_name::with_defining_ids<ProtocolA>()) {
+                req.fill(protocol_a_adapter.balance.split(amt), ProtocolA {});
+            } else {
+                req.fill(protocol_b_adapter.balance.split(amt), ProtocolB {});
+            };
+            coin.join(state.consume_withdraw(req, scenario.ctx()));
+        };
+        requests.destroy_empty();
+
+        let mut reclaim = reclaims.pop_back();
+        let amt = reclaim.amount();
+        if (*reclaim.from_witness().borrow() == type_name::with_defining_ids<ProtocolA>()) {
+            reclaim.fill(protocol_a_adapter.balance.split(amt), ProtocolA {});
+        } else {
+            reclaim.fill(protocol_b_adapter.balance.split(amt), ProtocolB {});
+        };
+        state.reclaim_from_protocol(reclaim);
+        reclaims.destroy_empty();
+
+        // After settling: idle refilled to the 50M buffer, deployed down by the 300M withdrawn plus the
+        // 50M reclaimed, balances and counters all consistent.
+        assert_eq!(state.balance(), 50_000_000);
         assert_eq!(state.available_liquidity().to_u64(9), 50_000_000);
         assert_eq!(state.deployed_liquidity().to_u64(9), 950_000_000);
         assert_eq!(state.total_coin_in(), 1_000_000_000);
 
-        destroy(requests);
         coin.destroy_for_testing();
         sam_coin.burn_for_testing();
         sam_coin2.burn_for_testing();
@@ -1991,6 +2013,102 @@ fun test_incentive_on_empty_vault_routes_to_fees() {
 
         destroy(fees);
         clock.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// Regression: reclaim requests consumed without being filled must not move the liquidity counters.
+// Under the old emission-time accounting this drifted deployed_liquidity down until withdrawals bricked
+// on the Fixed18 underflow.
+fun test_reclaim_without_fill_does_not_corrupt_accounting() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Deploy 500M -> A and 300M -> B, leaving 200M idle.
+        let from = vector[option::none(), option::none()];
+        let to = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut deploy = state.rebalance(from, to, vector[500_000_000, 300_000_000], scenario.ctx());
+        let bal_b = state.allocate_to_protocol(deploy.pop_back(), ProtocolB {});
+        let bal_a = state.allocate_to_protocol(deploy.pop_back(), ProtocolA {});
+        a_adapter.balance.join(bal_a);
+        b_adapter.balance.join(bal_b);
+        a_adapter.available = fixed18::u64_to_fixed18(500_000_000, 9);
+        b_adapter.available = fixed18::u64_to_fixed18(300_000_000, 9);
+        deploy.destroy_empty();
+
+        assert_eq!(state.deployed_liquidity().to_u64(9), 800_000_000);
+        assert_eq!(state.available_liquidity().to_u64(9), 200_000_000);
+
+        // Emit protocol -> idle reclaims and consume each without filling it. The old accounting would
+        // underflow deployed_liquidity after 8 rounds (800M / 100M); now each empty reclaim is a no-op.
+        let mut i = 0;
+        while (i < 50) {
+            let mut reclaims = state.rebalance(
+                vector[option::some(type_name::with_defining_ids<ProtocolA>())],
+                vector[option::none()],
+                vector[100_000_000],
+                scenario.ctx(),
+            );
+            state.reclaim_from_protocol(reclaims.pop_back());
+            reclaims.destroy_empty();
+            i = i + 1;
+        };
+
+        // Counters untouched: nothing actually left the protocols.
+        assert_eq!(state.deployed_liquidity().to_u64(9), 800_000_000);
+        assert_eq!(state.available_liquidity().to_u64(9), 200_000_000);
+
+        // A full withdraw still succeeds and drains both protocols.
+        let mut ptr = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(
+            &mut ptr,
+            ProtocolA {},
+            a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut ptr,
+            ProtocolB {},
+            b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        let liquidity = state.consume_protocol_earnings(ptr);
+
+        let (mut coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+        reclaims.destroy_empty();
+
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            let amt = req.get_coin_amount();
+            if (req.get_witness() == type_name::with_defining_ids<ProtocolA>()) {
+                req.fill(a_adapter.balance.split(amt), ProtocolA {});
+            } else {
+                req.fill(b_adapter.balance.split(amt), ProtocolB {});
+            };
+            coin.join(state.consume_withdraw(req, scenario.ctx()));
+        };
+        requests.destroy_empty();
+
+        assert_eq!(coin.value(), 1_000_000_000);
+        assert_eq!(state.total_coin_in(), 0);
+        assert_eq!(state.deployed_liquidity().to_u64(9), 0);
+
+        coin.destroy_for_testing();
     });
 
     dapp.end_with_adapters();
