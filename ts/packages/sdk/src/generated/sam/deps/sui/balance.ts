@@ -15,3 +15,6 @@ const $moduleName = '0x2::balance';
 export const Balance = new MoveStruct({ name: `${$moduleName}::Balance<phantom T>`, fields: {
         value: bcs.u64()
     } });
+export const Supply = new MoveStruct({ name: `${$moduleName}::Supply<phantom T>`, fields: {
+        value: bcs.u64()
+    } });

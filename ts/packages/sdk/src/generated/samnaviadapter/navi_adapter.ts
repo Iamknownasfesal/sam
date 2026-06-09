@@ -14,9 +14,9 @@ import { MoveStruct, MoveTuple, normalizeMoveArguments, type RawTransactionArgum
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
 import * as type_name from './deps/std/type_name.js';
+import * as balance from './deps/sui/balance.js';
 import * as account from './deps/lending_core/account.js';
 import * as table from './deps/sui/table.js';
-import * as balance from './deps/sui/balance.js';
 import * as fixed18 from './deps/interest_math/fixed18.js';
 const $moduleName = '@local-pkg/sam-navi::navi_adapter';
 export const RewardBufferKey = new MoveStruct({ name: `${$moduleName}::RewardBufferKey`, fields: {
@@ -26,6 +26,7 @@ export const NaviWitness = new MoveTuple({ name: `${$moduleName}::NaviWitness<ph
 export const NaviAdapter = new MoveStruct({ name: `${$moduleName}::NaviAdapter<phantom CoinIn, phantom SamCoin>`, fields: {
         id: bcs.Address,
         coin_in: bcs.u64(),
+        dust: balance.Balance,
         account_cap: account.AccountCap,
         /** NAVI reserve asset id (native USDC = 10, SUI = 0). */
         asset: bcs.u8(),
@@ -35,6 +36,8 @@ export const NaviAdapter = new MoveStruct({ name: `${$moduleName}::NaviAdapter<p
         mid_pool: bcs.Address,
         min_reward_redeem: bcs.u64(),
         apr: bcs.u256(),
+        apr_ratio: bcs.u256(),
+        apr_sync_ms: bcs.u64(),
         reward_flow: bcs.u64(),
         reward_apr: bcs.u256(),
         reward_sync_ms: bcs.u64()

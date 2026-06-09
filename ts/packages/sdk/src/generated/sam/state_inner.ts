@@ -8,7 +8,9 @@ import * as fixed18 from './deps/interest_math/fixed18.js';
 import * as exchange_rate from './exchange_rate.js';
 import * as fee_balances from './fee_balances.js';
 import * as fee_config from './fee_config.js';
-import * as extended_field from './extended_field.js';
+import * as ptr from './ptr.js';
+import * as sam_coin_treasury from './sam_coin_treasury.js';
+import * as sam_coin_metadata from './sam_coin_metadata.js';
 const $moduleName = '@local-pkg/sam::state_inner';
 export const AllocationConfig = new MoveStruct({ name: `${$moduleName}::AllocationConfig`, fields: {
         idle_buffer_bps: bcs.u64(),
@@ -35,7 +37,7 @@ export const SamStateV1 = new MoveStruct({ name: `${$moduleName}::SamStateV1<pha
         fee_config: fee_config.FeeConfig,
         allocation_config: AllocationConfig,
         incentive: IncentiveStream,
-        registry: extended_field.ExtendedField,
-        treasury: extended_field.ExtendedField,
-        metadata: extended_field.ExtendedField
+        registry: ptr.ProtocolRegistry,
+        treasury: sam_coin_treasury.SamTreasury,
+        metadata: sam_coin_metadata.SamMetadata
     } });

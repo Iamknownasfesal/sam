@@ -11,7 +11,10 @@ export const ScallopAdapter = new MoveStruct({ name: `${$moduleName}::ScallopAda
         id: bcs.Address,
         coin_in: bcs.u64(),
         balance: balance.Balance,
-        apr: bcs.u256()
+        apr: bcs.u256(),
+        apr_ratio: bcs.u256(),
+        apr_sync_ms: bcs.u64(),
+        dust: balance.Balance
     } });
 export interface NewArguments {
     _: TransactionArgument;

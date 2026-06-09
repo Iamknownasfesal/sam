@@ -585,6 +585,7 @@ export function allocationConfig(options: AllocationConfigOptions) {
 }
 export interface UnregisterProtocolArguments {
     self: RawTransactionArgument<string>;
+    protocolRequest: TransactionArgument;
     av: TransactionArgument;
     _: TransactionArgument;
 }
@@ -592,6 +593,7 @@ export interface UnregisterProtocolOptions {
     package?: string;
     arguments: UnregisterProtocolArguments | [
         self: RawTransactionArgument<string>,
+        protocolRequest: TransactionArgument,
         av: TransactionArgument,
         _: TransactionArgument
     ];
@@ -601,14 +603,23 @@ export interface UnregisterProtocolOptions {
         string
     ];
 }
+/**
+ * Remove a protocol from the registry. Requires the current approval cycle's
+ * `protocol_request` (the same full-set request used by
+ * deposit/withdraw/rebalance): the protocol being removed must report zero
+ * withdrawable liquidity in it, otherwise its funds would be stranded outside the
+ * registry. The request is consumed (its earnings are folded) before the protocol
+ * is dropped.
+ */
 export function unregisterProtocol(options: UnregisterProtocolOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
         null,
         null,
+        null,
         null
     ] satisfies (string | null)[];
-    const parameterNames = ["self", "av", "_"];
+    const parameterNames = ["self", "protocolRequest", "av", "_"];
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'state',

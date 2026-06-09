@@ -96,6 +96,12 @@ export interface RevokeOptions {
         string
     ];
 }
+/**
+ * Revoke an admin. `old_admin` is the Admin _object's_ id (the address emitted in
+ * the `NewAdmin` event), NOT the holder's wallet — `sign_in` authorizes by the
+ * Admin object id, so revocation keys on the same value. Use this to revoke an
+ * admin you do not hold; aborts if `old_admin` is not currently an admin.
+ */
 export function revoke(options: RevokeOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -108,6 +114,44 @@ export function revoke(options: RevokeOptions) {
         package: packageAddress,
         module: 'acl',
         function: 'revoke',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface RevokeWithCapArguments {
+    acl: RawTransactionArgument<string>;
+    _: RawTransactionArgument<string>;
+    admin: RawTransactionArgument<string>;
+}
+export interface RevokeWithCapOptions {
+    package?: string;
+    arguments: RevokeWithCapArguments | [
+        acl: RawTransactionArgument<string>,
+        _: RawTransactionArgument<string>,
+        admin: RawTransactionArgument<string>
+    ];
+    typeArguments: [
+        string
+    ];
+}
+/**
+ * Convenience revoke for an Admin object you hold a reference to: revokes by its
+ * object id (the same key `new_admin` recorded), avoiding the address/id
+ * confusion. The object continues to exist but `sign_in` will fail for it once
+ * revoked.
+ */
+export function revokeWithCap(options: RevokeWithCapOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam';
+    const argumentsTypes = [
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["acl", "_", "admin"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'acl',
+        function: 'revoke_with_cap',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });

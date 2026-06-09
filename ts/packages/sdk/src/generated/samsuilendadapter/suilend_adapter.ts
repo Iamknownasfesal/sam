@@ -24,6 +24,8 @@ export const SuilendAdapter = new MoveStruct({ name: `${$moduleName}::SuilendAda
         mid_pool: bcs.Address,
         min_reward_redeem: bcs.u64(),
         apr: bcs.u256(),
+        apr_ratio: bcs.u256(),
+        apr_sync_ms: bcs.u64(),
         reward_flow: bcs.u64(),
         reward_apr: bcs.u256(),
         reward_sync_ms: bcs.u64()

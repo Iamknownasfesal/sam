@@ -12,6 +12,8 @@ export const StartSuperAdminTransfer = new MoveStruct({ name: `${$moduleName}::S
 export const FinishSuperAdminTransfer = new MoveTuple({ name: `${$moduleName}::FinishSuperAdminTransfer`, fields: [bcs.Address] });
 export const NewAdmin = new MoveTuple({ name: `${$moduleName}::NewAdmin`, fields: [bcs.Address] });
 export const RevokeAdmin = new MoveTuple({ name: `${$moduleName}::RevokeAdmin`, fields: [bcs.Address] });
+export const DestroyAdmin = new MoveTuple({ name: `${$moduleName}::DestroyAdmin`, fields: [bcs.Address] });
+export const DestroySuperAdmin = new MoveTuple({ name: `${$moduleName}::DestroySuperAdmin`, fields: [bcs.Address] });
 export const Deposit = new MoveStruct({ name: `${$moduleName}::Deposit`, fields: {
         fee_taken: bcs.u64(),
         coin_in_amount: bcs.u64(),

@@ -2,7 +2,6 @@
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
 import { MoveStruct } from '../utils/index.js';
-import { bcs } from '@mysten/sui/bcs';
 import * as fixed18 from './deps/interest_math/fixed18.js';
 import * as type_name from './deps/std/type_name.js';
 import * as vec_map from './deps/sui/vec_map.js';
@@ -20,6 +19,5 @@ export const ProtocolRequest = new MoveStruct({ name: `${$moduleName}::ProtocolR
         earnings: balance.Balance
     } });
 export const ProtocolRegistry = new MoveStruct({ name: `${$moduleName}::ProtocolRegistry`, fields: {
-        id: bcs.Address,
         protocols: vec_set.VecSet(type_name.TypeName)
     } });
