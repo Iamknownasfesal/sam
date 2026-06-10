@@ -127,15 +127,23 @@ export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, 
   for (const m of vault.suilendMarkets) approveSuilendMarket(tx, r, m, ptr, avs);
 
   // NAVI.
-  if (r.staked) {
+  if (r.staked && HARVEST_REWARDS && vault.navi.rewards) {
+    const rw = vault.navi.rewards;
+    // Staked SUI reserve vSUI emission: claim vSUI and swap vSUI -> SUI in a single Cetus hop (reward is A).
+    tx.moveCall({
+      target: `${r.NAV}::flow::approve_navi_sui_reward`,
+      typeArguments: [...r.TCS, rw.rewardType],
+      arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), o(rw.rewardFund), o(rw.cetusConfig), o(rw.rewardPool), avs],
+    });
+  } else if (r.staked) {
     tx.moveCall({ target: `${r.NAV}::flow::approve_navi_sui`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
   } else if (HARVEST_REWARDS && vault.navi.rewards) {
     const rw = vault.navi.rewards;
     // vSUI emissions: claim vSUI and swap vSUI -> SUI -> USDC on Cetus once over the floor.
     tx.moveCall({
       target: `${r.NAV}::flow::approve_navi_reward`,
-      typeArguments: [...r.TCS, rw.rewardType, rw.midType],
-      arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(rw.rewardFund), o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool), avs],
+      typeArguments: [...r.TCS, rw.rewardType, rw.midType!],
+      arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(rw.rewardFund), o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool!), avs],
     });
   } else {
     tx.moveCall({ target: `${r.NAV}::flow::approve_navi`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });

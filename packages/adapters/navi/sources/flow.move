@@ -137,6 +137,48 @@ public fun approve_navi_sui<CoinIn, SamCoin>(
     navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
+/// Staked-SUI approve that also harvests a reward paired directly with `CoinIn` as coin A of the pinned
+/// `RewardCoin/CoinIn` pool (e.g. the SUI reserve's vSUI emission on a samSUI vault, swapped vSUI -> SUI).
+public fun approve_navi_sui_reward<CoinIn, SamCoin, RewardCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    ptr: &mut ProtocolRequest<CoinIn>,
+    navi: &mut NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    system_state: &mut SuiSystemState,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<RewardCoin, CoinIn>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let mut harvest = navi.begin_approve_sui(
+        state,
+        clock,
+        oracle,
+        storage,
+        pool,
+        incentive_v2,
+        incentive_v3,
+        system_state,
+        ctx,
+    );
+    navi.harvest_reward_direct_a(
+        &mut harvest,
+        clock,
+        storage,
+        incentive_v3,
+        reward_fund,
+        global_config,
+        reward_pool,
+    );
+    navi.end_approve(state, ptr, harvest, clock, av, ctx);
+}
+
 /// Deploy the NAVI share of the rebalance requests; return the rest (other protocols' deploys/moves and
 /// idle-bound reclaims) untouched for the next leg / the terminal reclaim step.
 public fun allocate<CoinIn, SamCoin>(

@@ -541,6 +541,38 @@ public fun harvest_reward_direct<CoinIn, SamCoin, RewardCoin>(
     harvest.earnings.join(swapped);
 }
 
+/// Like `harvest_reward_direct` but for a reward that is coin A of the pinned `RewardCoin/CoinIn` pool
+/// (e.g. a vSUI emission on a SUI vault, where the canonical pool is `vSUI/SUI`, so the reward is A and
+/// CoinIn is B). Single hop A -> B; buffered below the redeem floor like the other routes.
+public fun harvest_reward_direct_a<CoinIn, SamCoin, RewardCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    harvest: &mut RewardHarvest<CoinIn, SamCoin>,
+    clock: &Clock,
+    storage: &mut Storage,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<RewardCoin, CoinIn>,
+) {
+    let reward_key = type_name::with_defining_ids<RewardCoin>();
+    assert!(object::id(reward_pool) == *self.reward_pool_table.borrow(reward_key), EWrongPool);
+
+    let claimed = self.claim_rewards<CoinIn, SamCoin, RewardCoin>(clock, storage, incentive_v3, reward_fund);
+    let min_swap = self.min_reward_redeem;
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_swap) {
+        return
+    };
+    let mut reward = buffer_take<RewardCoin>(&mut self.id);
+
+    // Single hop: RewardCoin (A of the pool) -> CoinIn (B); any RewardCoin the exact-in swap did not
+    // consume stays in its buffer.
+    let swapped = swap_a_to_b<RewardCoin, CoinIn>(global_config, reward_pool, &mut reward, clock);
+    buffer_add<RewardCoin>(&mut self.id, reward);
+
+    self.reward_flow = self.reward_flow + swapped.value();
+    harvest.earnings.join(swapped);
+}
+
 /// Finalize the approval: fold this cycle's realized reward emissions into the base APR, report the
 /// reserve's available liquidity + accumulated earnings onto the shared request, and record the (apr,
 /// depth) routing point so `rebalance_optimal` weights this reserve by its total APY (base + rewards).
