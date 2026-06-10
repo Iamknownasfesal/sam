@@ -46,5 +46,6 @@ has measured, not by what is promised. The exact formulas are in
 ## Where the fee fits in
 
 When yield is harvested, a `10%` performance fee is taken *before* the rest compounds into the share
-price. Everything else lifts your shares. That is the only fee on the upside, and you are never
-charged on your principal. See [Fees and yield](/getting-started/yield/).
+price. Everything else lifts your shares. The performance fee is the only fee on your yield, and it
+never touches your principal; the only other charge is a tiny `0.01%` fee when you withdraw. See
+[Fees and yield](/getting-started/yield/).
