@@ -1,106 +1,119 @@
 {
   "network": "mainnet",
   "chainId": "35834a8a",
-  "comment": "SAM mainnet deployment. Reused libraries (InterestMath, InterestBPS) and external protocol ids are unchanged; every SAM package below is published at version 1.",
+  "comment": "SAM mainnet deployment (2026-06-11 republish). External protocol ids unchanged; every SAM package is published at version 1 (fresh).",
   "deployer": "0x15788c285cf736b48659ee396604671b597539d532dc221b781c9f496e81af88",
   "packages": {
     "InterestMath": "0x99a1d666d9e4792bee2f34a2693aeab95a57b3c662da2e68574a03e929e60b0e",
     "InterestBPS": "0x14844479546b92d12dc4c8476cbcb112b730d11341e01ee3a9f7146b88cfba77",
     "Sam": {
-      "typeAddress": "0x5ac0f948102c72f09f048d83d817feb26288edf035e71e3e59b74260f4df806d",
-      "latest": "0xaa203358f8f1a0cb1842f3a2897c19a8f3f9f25610e439d1125cb62d57cbdd58",
-      "upgradeCap": "0x449ca5f014dfdaecd33389cbb298f828a31b938657fb072ee2105773563552b1",
-      "original": "0x5ac0f948102c72f09f048d83d817feb26288edf035e71e3e59b74260f4df806d"
+      "typeAddress": "0xe87b8f0d267ca2436863570c735dfda4130fd0f7446059ec64343c4962cd0735",
+      "latest": "0xe87b8f0d267ca2436863570c735dfda4130fd0f7446059ec64343c4962cd0735",
+      "upgradeCap": "0xadc031b12faf0065e9bf8a0700c754855e18d5e0ef7a01db77cb12c7ab558268",
+      "original": "0xe87b8f0d267ca2436863570c735dfda4130fd0f7446059ec64343c4962cd0735"
     },
     "SamApr": {
-      "typeAddress": "0xf31c521a1031735e5557f16eafb1b5f884390e4ba7d81790443b7af9b79ac518",
-      "latest": "0xf31c521a1031735e5557f16eafb1b5f884390e4ba7d81790443b7af9b79ac518",
-      "upgradeCap": "0x615be2e0fe23519d76713eb249e87d31b95f8cdb8577e4e6e13cde6604ce4584"
+      "typeAddress": "0xf2ce590164b8f688b80790b75028b5f9ef4493ef1cffdd5901c9292088029ca4",
+      "latest": "0xf2ce590164b8f688b80790b75028b5f9ef4493ef1cffdd5901c9292088029ca4",
+      "upgradeCap": "0x9e5d808512c5bb5171f04af44b606a57e892f8df93e82313b3fbb7860e6d64d0"
     },
     "SamScallopAdapter": {
-      "latest": "0x6e581aee69eed6b8b5126d637c0ee5343fc91f2bb15773df71a0d50764ffac15",
-      "upgradeCap": "0x0a0eeac40fef43c61cc312ebadce890c8499b965b72cd858dc871473d0e0209c"
+      "latest": "0x64941e01b651f6f44580aec9513b280eab261506111f32df67d4c29f5bffc063",
+      "upgradeCap": "0xb9faf8cd81b23aeacbf5c34481568ce12999fe3065a590610979b87ddb92ed55"
     },
     "SamSuilendAdapter": {
-      "latest": "0x02fb3c19deeefd3adc87c40631d10be89bd8fa22934936f16782ee415a2a6fdd",
-      "upgradeCap": "0x3c7cc0039c5ab8e46f329c8991117e655a55033410820fdd79d7db2332d6e5d4",
-      "original": "0x16ff76cc5090df2a18566877d2ead4a64321ec0664715d3f5db6b2d3b63ef974"
+      "latest": "0x9b1b724d7e79e9d8eaf845b443b6aad3908b3189995614f1d9187f429764d238",
+      "upgradeCap": "0x5dde29f0b4db9ced23ba4a692489da75a99402611fd85a99dd7b29a2868ff05b",
+      "original": "0x9b1b724d7e79e9d8eaf845b443b6aad3908b3189995614f1d9187f429764d238"
     },
     "SamNaviAdapter": {
-      "comment": "Separate package: NAVI and Suilend pin incompatible Switchboard versions, so they cannot share a Move package's linkage.",
-      "latest": "0xe0d3c395ad1d54d11d295688b6db0f80180c7563ed1e62103294ddba9f150481",
-      "upgradeCap": "0x000d625f41404acd6c052fbd47f9dc9ff89b1ae56f982a8c6bd8c3b345695062",
-      "original": "0xcc99467b38fa4a9c9c990d093ffaf08fb65198c2166bc61eb36b238f9756b02b"
+      "comment": "Separate package: NAVI and Suilend pin incompatible Switchboard versions, so they cannot share a Move package linkage.",
+      "latest": "0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317",
+      "upgradeCap": "0x6e31544c1caa8366965a0ef611deda25135e30f5553b98ba9f6d2eceb29ad697",
+      "original": "0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317"
+    },
+    "SamCurrentAdapter": {
+      "comment": "Separate package: vendors the Current (cToken lending) protocol; threaded into the flow at the PTB level.",
+      "latest": "0x1b3c9f9b269179944c44f0f3ede81f7240ef45d084403ab4330700b93e20ab71",
+      "upgradeCap": "0x3074d8f8d58aa46b01bb1fc9059e990d72269e2b2fc504ba4441c6b91e4b3bff",
+      "original": "0x1b3c9f9b269179944c44f0f3ede81f7240ef45d084403ab4330700b93e20ab71"
     },
     "SamSUI": {
-      "package": "0x7e27219b5615f53c84c6b4d15b8a2bc63359a54789d8f1350a4f1131fad4a1a2",
-      "samCoin": "0x7e27219b5615f53c84c6b4d15b8a2bc63359a54789d8f1350a4f1131fad4a1a2::samsui::SAMSUI",
-      "treasuryCap": "0x59cd7aaff3264311ad506077689ad2e3b6a752316183c760a6efbb266de55959",
-      "currency": "0x1f2eaf6aaa8b2bff073e7b19cc549f29595bef0545ca18fed0afdb194703bdeb",
-      "upgradeCap": "0x06d65664d89c922bbd32a97985f567d735019e23baf452d17d5a0ca955ea0b2f"
+      "package": "0xc380f265d2b4e61a38d241079575bc6e8cca690c27ffb278bfd97a53b8170f34",
+      "samCoin": "0xc380f265d2b4e61a38d241079575bc6e8cca690c27ffb278bfd97a53b8170f34::samsui::SAMSUI",
+      "treasuryCap": "0xfc57f2e2c2fb1da3ee6c5d6b516cdb63e6c88f3283c14c6ffec4f9d9bafb179b",
+      "currency": "0xe297c523986af588cae338b9ceaf6507078119d600fe8bc1fb6e0de96ea3799c",
+      "upgradeCap": "0x7732484d8aac5ad7f71c398b803b21ce6224bfc93d4274e19e5458edcb5e0215"
     },
     "SamUSDC": {
-      "package": "0x116c4d84ddd4329da6274d153a8ff52d3d6150273b7c8b38621174211bc8f044",
-      "samCoin": "0x116c4d84ddd4329da6274d153a8ff52d3d6150273b7c8b38621174211bc8f044::samusdc::SAMUSDC",
-      "treasuryCap": "0x24420c9ebdc141b1c757d1025d46ad729ef49094869c8a2df8082af9a08e1236",
-      "currency": "0x0113affa852187234bd4b1ebda03096e830a50885d80c3601d17a4b977e89c5c",
-      "upgradeCap": "0xc36c76b6f70d414b780cb34c3b683c1b1949ca8382aaa83f6694ce1efcae274f"
+      "package": "0xcbce582b6f186550f3cab4c3672327e055fce98d12e5c1b9500d67d740452c0f",
+      "samCoin": "0xcbce582b6f186550f3cab4c3672327e055fce98d12e5c1b9500d67d740452c0f::samusdc::SAMUSDC",
+      "treasuryCap": "0xc9786f1c55ee9472f935a7ebcc66bdf728edf57b66ee0e99d7515f933d62d0dd",
+      "currency": "0xe250c4f4b29c68a30da2f3151ba9aa89cd75fe5fc05599cca4e9219f47f11376",
+      "upgradeCap": "0x083e8f1f7c0245b513eee79513771330134f9010c10a72f08246430ef1423d93"
     }
   },
   "objects": {
-    "AllowedVersions": "0xdf7292e06610cfa981c91467ad16d377421ee3f3532f867e7dc5278b75e4d89e",
-    "ACL": "0x54dc87e294ee716e9d719aa20fd7b46efa1c03948f0f560e10727f355cb055ac",
-    "SuperAdmin": "0x8181c7101f30982520fc5045d13658853efc146491b801b18abb892938db6145",
-    "Admin": "0xe600eaa4b4da8fa258e693a621f250dff18539af5caacf4cf74847410c1e7448",
-    "Publisher": "0xf03e7a9a53f987899e7667392a28b10be69355f9298b386718b91493ccf52d69"
+    "AllowedVersions": "0x53ab3117c6ce66d2db5b64d00d4b53cd515d51e27fe65e9e04d3907e3d3e4198",
+    "ACL": "0xe8f5100008cadb44d70022b55327a2cdb13383b33764ce48065473eb0aa1005c",
+    "SuperAdmin": "0x59869e1f658c95a42e2806f78d1699c628cf2083c31edd207c14e4caefae1d83",
+    "Admin": "0x0f6f1dc3a98eb6d5ae67ac13bc34f058f751e138a58aa2c62325becfa46f12fc",
+    "Publisher": "0x566e0a035dcf28c6a81363252b9763e4ca42557924b55cc9ceef04ef49e3db6f"
   },
   "vaults": {
     "samSUI": {
       "coinIn": "0x2::sui::SUI",
-      "samCoin": "0x7e27219b5615f53c84c6b4d15b8a2bc63359a54789d8f1350a4f1131fad4a1a2::samsui::SAMSUI",
+      "samCoin": "0xc380f265d2b4e61a38d241079575bc6e8cca690c27ffb278bfd97a53b8170f34::samsui::SAMSUI",
       "decimals": 9,
       "staked": true,
-      "state": "0x495af1a97c8954e2a7c2a50762e162416d2bd45916c2d011968f1e691909314f",
-      "currency": "0x1f2eaf6aaa8b2bff073e7b19cc549f29595bef0545ca18fed0afdb194703bdeb",
+      "state": "0x0114328bb3df77c9b209435e275f44025122a26bc2edd57183d00891a7a69f62",
+      "currency": "0xe297c523986af588cae338b9ceaf6507078119d600fe8bc1fb6e0de96ea3799c",
       "adapters": {
-        "scallop": "0x1a322347757a542fbfe0657e871e7e048d81040ff3daba5f3e3f1b535971a6d3",
-        "navi": "0x5d7987151245dabfe8ea072725e39dd5369a3e0654860e225d60824c769a0b45"
+        "scallop": "0x2455794f8bdf6ea4b87c10cf196438f6fc9bc6af953a5d0cca0909f5cd67dff2",
+        "navi": "0x1b890f70c1bec87878082daa10a3c076845edfb9c50a46065ce65741ed066dae",
+        "current": "0xd4a38c52359a928f09c358adfe06080f15172a43f402473c33a437d3efdfa30b"
       },
       "suilendMarkets": {
         "main": {
-          "adapter": "0x0b2ace792cd0f9f81ed8a907c2376551b4cbf9a7ba7758f78459b7bdb3ff0bb6",
+          "adapter": "0x6a17be5e9a0acee85d19f15ff613549d621c37b6eaba647d23507b9ea6348e56",
           "reserveArrayIndex": 0,
-          "reward": "none"
+          "reward": "sSUI"
         }
       },
       "naviAsset": 0,
-      "naviPool": "0x96df0fce3c471489f4debaaa762cf960b3d97820bd1f3f025ff8190730e958c5"
+      "naviPool": "0x96df0fce3c471489f4debaaa762cf960b3d97820bd1f3f025ff8190730e958c5",
+      "naviReward": {
+        "coin": "vSUI",
+        "rewardFund": "0x7093cf7549d5e5b35bfde2177223d1050f71655c7f676a5e610ee70eb4d93b5c",
+        "rule": "0xd483f186fa678d5f93912f5960f97f29796c12902245b79b9b7a87a4ca407e5a"
+      }
     },
     "samUSDC": {
       "coinIn": "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC",
-      "samCoin": "0x116c4d84ddd4329da6274d153a8ff52d3d6150273b7c8b38621174211bc8f044::samusdc::SAMUSDC",
+      "samCoin": "0xcbce582b6f186550f3cab4c3672327e055fce98d12e5c1b9500d67d740452c0f::samusdc::SAMUSDC",
       "decimals": 6,
       "staked": false,
-      "state": "0x4edbcc8dc54d9733fa6f2301d083069d324b685cdd9375446996c8c7ea5b8bbd",
-      "currency": "0x0113affa852187234bd4b1ebda03096e830a50885d80c3601d17a4b977e89c5c",
+      "state": "0x08e58bf68c720c282543f5261882baf2cf355ec53ca68c13fed0dfa99e55e14b",
+      "currency": "0xe250c4f4b29c68a30da2f3151ba9aa89cd75fe5fc05599cca4e9219f47f11376",
       "adapters": {
-        "scallop": "0xc9945e52b4c9fedce0e64e7940d23fe5a23845916a75a45cb566fa08062c3290",
-        "navi": "0xe2ec6f59c341f18d15bbeda0fceedc26b34b15a6b415cf541b98040d938c6d0f"
+        "scallop": "0xaa6b59183314bf432d700915e706fc94d4103e076f5cc39d58cdf0ec363acf59",
+        "navi": "0xe6e3430c5e07602bc73ea0145db81185ba54da39a58506fbe96394f0620b3abf",
+        "current": "0xe03303a1a9c867ffe6ed587aa1d341dabcb4f5cffff1f8adf74c27f038f02a0b"
       },
       "suilendMarkets": {
         "main": {
-          "adapter": "0x4dda4f42beddcafbec53ae22b474ca08988b338b2aab328d68c48723e3c6028d",
+          "adapter": "0xc5c882a56cd504250ba0a346f587f9f84cd951c9f93219076ce6642a2f457fab",
           "reserveArrayIndex": 7,
           "reward": "sSUI"
         },
         "ember": {
-          "adapter": "0xdf25a63003971e46a5e9f8b10c519dd765efebd1e6f797f6f111ef49be07f88c",
+          "adapter": "0xee8b03fd86900a310ae13e007c88ff9406a84f679cd60cb6de8b6e1fd12259b6",
           "reserveArrayIndex": 1,
           "rewardIndex": 4,
           "reward": "BLUE"
         },
         "matrixdock": {
-          "adapter": "0xd1bdaa676b2bfc990078f2acf234de95d4f7563a84c84c6815f87ed2da3923f5",
+          "adapter": "0x2919212c05dc51e1258b27636d64093f458702064a54c3569a567a3e30757e5a",
           "reserveArrayIndex": 1,
           "rewardIndex": 14,
           "reward": "DEEP"
