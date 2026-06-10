@@ -53,14 +53,16 @@ async function vaultSummary(id: string) {
   // Current has no DefiLlama pool and its base learning is noisy on a fresh reserve, so compute the full
   // deposit APY (base from the interest model + reward emissions) on-chain, keyed `current`.
   Object.assign(rates, await currentApr.forVault(vaultCfg).catch(() => ({})));
-  const total = Number(info.totalCoinIn) || 1;
+  const total = Number(info.totalCoinIn);
   // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend / Current), use the
   // computed on-chain rate (also per-asset) so the two vaults never share a number.
   const rateFor = (a: { protocol: string; apr: number }) => rates[a.protocol] || a.apr;
-  const grossForwardApy = info.allocations.reduce(
-    (acc, x) => acc + (Number(x.amount) / total) * rateFor(x),
-    0,
-  );
+  // Weight each protocol by its share of the vault total. Guard total > 0 so a drained/empty vault can't
+  // turn the base-unit allocation amounts into the weights themselves and blow the blend up.
+  const grossForwardApy =
+    total > 0
+      ? info.allocations.reduce((acc, x) => acc + (Number(x.amount) / total) * rateFor(x), 0)
+      : 0;
   // The performance fee is taken from yield, so the headline shown to users is net of it. Trailing
   // windows are already net (fees slow share-price growth), so only the forward projection is haircut.
   const forwardApy = grossForwardApy * (1 - info.fees.protocolBps / 10_000);

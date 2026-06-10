@@ -5,6 +5,10 @@ import type { ProtocolRates } from './rates.js';
 import { SuilendApr } from './suilendApr.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+// Annualizing a share-price change over a short window multiplies any noise by YEAR_MS/elapsed, so a tiny
+// gain minutes after a deposit/harvest reads as an absurd APY. Only trust a realized window once it spans
+// at least this long; below it the caller falls back to the forward (offered) rate.
+const MIN_REALIZED_MS = 6 * 60 * 60 * 1000;
 
 export interface ApyStats {
   /** Forward APY: blend of protocols' current supply rates by allocation, 0..1. */
@@ -38,7 +42,8 @@ export class Indexer {
     // fallback below would use the on-chain learned APR, which spikes wildly over short windows right
     // after a deposit/harvest and pollutes the historical-APY chart.
     if (vault) Object.assign(rates, await this.suilendApr.forVault(vault).catch(() => ({})));
-    const total = Number(info.totalCoinIn) || 1;
+    const total = Number(info.totalCoinIn);
+    if (total <= 0) return 0;
     // Clamp the per-protocol fallback so a transient on-chain learned-APR spike can't blow up the blend.
     return info.allocations.reduce(
       (a, x) => a + (Number(x.amount) / total) * (rates[x.protocol] ?? Math.min(x.apr, 0.5)),
@@ -131,7 +136,7 @@ export class Indexer {
     const past = this.db.atOrBefore(vaultId, now - windowMs);
     if (!past || past.ts === latest.ts) return null;
     const elapsed = latest.ts - past.ts;
-    if (elapsed <= 0 || past.coinInPerSam <= 0) return null;
+    if (elapsed < MIN_REALIZED_MS || past.coinInPerSam <= 0) return null;
     const growth = latest.coinInPerSam / past.coinInPerSam;
     return Math.pow(growth, YEAR_MS / elapsed) - 1;
   }

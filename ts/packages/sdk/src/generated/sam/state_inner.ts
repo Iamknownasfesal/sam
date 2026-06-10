@@ -29,7 +29,6 @@ export const SamStateV1 = new MoveStruct({ name: `${$moduleName}::SamStateV1<pha
         paused: bcs.bool(),
         decimals: bcs.u8(),
         balance: balance.Balance,
-        total_coin_in: bcs.u64(),
         deployed_liquidity: fixed18.Fixed18,
         exchange_rate: exchange_rate.ExchangeRate,
         fees: fee_balances.FeeBalances,

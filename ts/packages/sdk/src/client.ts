@@ -156,7 +156,9 @@ export class SamClient {
     return {
       vaultId: vault.id,
       paused: Boolean(f.paused),
-      totalCoinIn: num(f.total_coin_in),
+      // Derived from the exchange rate: the audit removed the standalone total_coin_in field, and
+      // coin_in is the vault's total underlying (idle + deployed) backing the shares.
+      totalCoinIn: exCoinIn,
       idle: num(f.balance),
       deployedLiquidity: parseFixed18(f.deployed_liquidity),
       // No longer a stored field on-chain: the idle balance as Fixed18 (exact for <= 18 decimals).
