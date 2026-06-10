@@ -4,15 +4,18 @@ module sam::state_inner_tests;
 use interest_math::fixed18::{Self, Fixed18};
 use sam::{
     btc::BTC,
+    event_wrapper::Event,
     ptr,
     sam_btc::{Self, SAM_BTC},
     sam_errors as errors,
+    sam_events,
     state_inner::{Self, SamStateV1}
 };
 use std::{type_name, unit_test::{destroy, assert_eq}};
 use sui::{
     balance::{Self, Balance},
     coin::{Self, TreasuryCap},
+    event,
     test_scenario::{Self as ts, Scenario}
 };
 
@@ -284,6 +287,31 @@ macro fun deployed_then_optimal_depth(
     registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, $depth_b, $apr_b, balance::zero());
     let liquidity = state.consume_protocol_earnings(ptr);
     state.rebalance_optimal(&liquidity, scenario.ctx())
+}
+
+#[test]
+// An on-target `rebalance_optimal` produces no requests and emits no Rebalance event, so keeper pokes
+// and deposit_and_rebalance calls between drifts do not pollute the indexed activity feed.
+fun test_rebalance_optimal_on_target_emits_no_event() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        // 5% idle buffer kept, the rest already split per the equal APR weights: nothing to move.
+        let requests = deployed_then_optimal!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 475_000_000, 475_000_000,
+            fixed18::u64_to_fixed18(1, 0),
+            fixed18::u64_to_fixed18(1, 0),
+        );
+
+        assert_eq!(requests.length(), 0);
+        // Only the helper's manual deploy emitted a Rebalance; the on-target optimal pass stayed silent.
+        assert_eq!(event::events_by_type<Event<sam_events::Rebalance>>().length(), 1);
+
+        requests.destroy_empty();
+    });
+
+    dapp.end_with_adapters();
 }
 
 #[test]

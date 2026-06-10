@@ -508,6 +508,39 @@ public fun harvest_reward<CoinIn, SamCoin, RewardCoin, Mid>(
     harvest.earnings.join(swapped);
 }
 
+/// Fold one liquidity-mining reward that is paired directly with `CoinIn` on Cetus into the harvest,
+/// swapped in a single hop on the admin-pinned `CoinIn/RewardCoin` pool (e.g. a raw SUI emission on a
+/// USDC vault, where the canonical pool is `CoinIn/SUI` and the two-hop route would need an impossible
+/// `Mid/Mid` pool). Buffered below the redeem floor like the two-hop route.
+public fun harvest_reward_direct<CoinIn, SamCoin, RewardCoin>(
+    self: &mut NaviAdapter<CoinIn, SamCoin>,
+    harvest: &mut RewardHarvest<CoinIn>,
+    clock: &Clock,
+    storage: &mut Storage,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<CoinIn, RewardCoin>,
+) {
+    let reward_key = type_name::with_defining_ids<RewardCoin>();
+    assert!(object::id(reward_pool) == *self.reward_pool_table.borrow(reward_key), EWrongPool);
+
+    let claimed = self.claim_rewards<CoinIn, SamCoin, RewardCoin>(clock, storage, incentive_v3, reward_fund);
+    let min_swap = self.min_reward_redeem;
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_swap) {
+        return
+    };
+    let mut reward = buffer_take<RewardCoin>(&mut self.id);
+
+    // Single hop: RewardCoin (B of the pool) -> CoinIn (A); any RewardCoin the exact-in swap did not
+    // consume stays in its buffer.
+    let swapped = swap_b_to_a<CoinIn, RewardCoin>(global_config, reward_pool, &mut reward, clock);
+    buffer_add<RewardCoin>(&mut self.id, reward);
+
+    self.reward_flow = self.reward_flow + swapped.value();
+    harvest.earnings.join(swapped);
+}
+
 /// Finalize the approval: fold this cycle's realized reward emissions into the base APR, report the
 /// reserve's available liquidity + accumulated earnings onto the shared request, and record the (apr,
 /// depth) routing point so `rebalance_optimal` weights this reserve by its total APY (base + rewards).

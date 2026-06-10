@@ -214,52 +214,20 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         return (coin_in_balance, vector[], vector[])
     };
 
-    let total_available_liquidity = liquidity.fold!(fixed18::zero(), |acc, protocol_liquidity| {
-        acc.add(protocol_liquidity.available_liquidity())
-    });
-
-    let available_u64 = total_available_liquidity.to_u64_up(decimals);
-
-    let mut remaining = coin_in_amount - balance;
-
-    // Absorb sub-unit rounding drift between the exchange-rate accounting and the protocols' actual
-    // holdings: cap the protocol-sourced amount at what is actually available so accumulated rounding
-    // can never brick the final withdrawal. A genuine liquidity shortfall (far beyond rounding dust)
-    // still aborts. When the tolerance fires, the withdrawing user absorbs the clamped difference
-    // (up to ~0.001% + 100 base units) — their shares were already burned for the full amount.
-    if (remaining > available_u64) {
-        assert!(
-            remaining - available_u64 <= remaining / 100_000 + 100,
-            errors::insufficient_liquidity!(),
-        );
-        remaining = available_u64;
-
-        // The whole shortfall was rounding dust against empty protocols: nothing to source, and the
-        // weight math below would divide by a zero total. Settle with the idle-served part alone.
-        if (remaining == 0) {
-            events::withdraw<CoinIn, SamCoin>(
-                fee,
-                sam_value,
-                coin_in_amount,
-                ctx.sender(),
-                vector[],
-                vector[],
-                idle_served,
-            );
-
-            return (coin_in_balance, vector[], vector[])
-        };
-    };
-
     let n = liquidity.length();
     let mut total_weight = fixed18::zero();
     let mut weights = vector[];
     // Each protocol's withdrawable liquidity in base units, converted once and reused by every pass.
+    // Their u64 sum is also the clamp bound below, so the bound and the per-pass capacities can never
+    // disagree (and the separate Fixed18 fold it replaces would only cost gas).
     let mut avail_u64 = vector[];
+    let mut available_total = 0u128;
 
     liquidity.do_ref!(|protocol_liquidity| {
         let available = protocol_liquidity.available_liquidity();
-        avail_u64.push_back(available.to_u64_up(decimals));
+        let available_units = available.to_u64_up(decimals);
+        avail_u64.push_back(available_units);
+        available_total = available_total + (available_units as u128);
 
         let apr = {
             let apr = protocol_liquidity.apr();
@@ -277,6 +245,39 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         total_weight = total_weight.add(combined_weight);
         weights.push_back(combined_weight);
     });
+
+    let mut remaining = coin_in_amount - balance;
+
+    // Absorb sub-unit rounding drift between the exchange-rate accounting and the protocols' actual
+    // holdings: cap the protocol-sourced amount at what is actually available so accumulated rounding
+    // can never brick the final withdrawal. A genuine liquidity shortfall (far beyond rounding dust)
+    // still aborts. When the tolerance fires, the withdrawing user absorbs the clamped difference
+    // (up to ~0.001% + 100 base units) — their shares were already burned for the full amount.
+    if ((remaining as u128) > available_total) {
+        // Fits: it is strictly below `remaining`, a u64.
+        let available_total = available_total as u64;
+        assert!(
+            remaining - available_total <= remaining / 100_000 + 100,
+            errors::insufficient_liquidity!(),
+        );
+        remaining = available_total;
+
+        // The whole shortfall was rounding dust against empty protocols: nothing to source, and the
+        // weight math below would divide by a zero total. Settle with the idle-served part alone.
+        if (remaining == 0) {
+            events::withdraw<CoinIn, SamCoin>(
+                fee,
+                sam_value,
+                coin_in_amount,
+                ctx.sender(),
+                vector[],
+                vector[],
+                idle_served,
+            );
+
+            return (coin_in_balance, vector[], vector[])
+        };
+    };
 
     let mut amounts = vector[];
 
@@ -330,7 +331,9 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     let mut reclaims = vector[];
     let mut topped = 0;
     i = 0;
-    while (i < n && topped < buffer) {
+    // Once the unfilled buffer demand drops below MIN_DEPLOY no later protocol can contribute a
+    // reclaim above the dust floor either, so stop scanning instead of walking the tail for nothing.
+    while (i < n && buffer - topped >= MIN_DEPLOY) {
         let leftover = *avail_u64.borrow(i) - *amounts.borrow(i);
         let take = min_u64(leftover, buffer - topped);
         if (take >= MIN_DEPLOY) {
@@ -581,7 +584,11 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         src = src + 1;
     };
 
-    events::rebalance(ev_from, ev_to, ev_amounts, tx_context::sender(ctx));
+    // An on-target pass produces no requests (the common case for every deposit_and_rebalance and
+    // keeper poke between drifts); skip the event so it does not pollute the indexed activity feed.
+    if (!ev_amounts.is_empty()) {
+        events::rebalance(ev_from, ev_to, ev_amounts, ctx.sender());
+    };
 
     requests
 }

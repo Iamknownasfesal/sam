@@ -86,6 +86,25 @@ public fun approve_suilend_reward<SuilendPool, CoinIn, SamCoin, RewardCoin, Mid>
     suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
+/// Approve a non-staked Suilend reserve whose reward token is paired directly with `CoinIn` on Cetus:
+/// snapshot, then claim `RewardCoin` and swap it in a single hop on the `CoinIn/RewardCoin` pool
+/// (e.g. a raw SUI emission on a USDC vault, where no two-hop route exists).
+public fun approve_suilend_reward_direct<SuilendPool, CoinIn, SamCoin, RewardCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    ptr: &mut ProtocolRequest<CoinIn>,
+    suilend: &mut SuilendAdapter<SuilendPool, CoinIn, SamCoin>,
+    lending_market: &mut LendingMarket<SuilendPool>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<CoinIn, RewardCoin>,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let mut harvest = suilend.begin_approve(state, lending_market, clock, option::none(), ctx);
+    suilend.harvest_reward_direct(&mut harvest, lending_market, global_config, reward_pool, clock, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
+}
+
 /// Approve the staked-SUI Suilend reserve (no rewards): snapshot liquidity + base growth and report.
 public fun approve_suilend_sui<SuilendPool, SamCoin>(
     state: &mut SAMState<SUI, SamCoin>,

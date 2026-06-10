@@ -75,6 +75,38 @@ public fun approve_navi_reward<CoinIn, SamCoin, RewardCoin, Mid>(
     navi.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
+/// Approve a non-staked NAVI reserve whose reward token is paired directly with `CoinIn` on Cetus:
+/// harvest base growth, then claim `RewardCoin` and swap it in a single hop on the `CoinIn/RewardCoin`
+/// pool (e.g. a raw SUI emission on a USDC vault, where no two-hop route exists).
+public fun approve_navi_reward_direct<CoinIn, SamCoin, RewardCoin>(
+    state: &mut SAMState<CoinIn, SamCoin>,
+    ptr: &mut ProtocolRequest<CoinIn>,
+    navi: &mut NaviAdapter<CoinIn, SamCoin>,
+    clock: &Clock,
+    oracle: &PriceOracle,
+    storage: &mut Storage,
+    pool: &mut Pool<CoinIn>,
+    incentive_v2: &mut IncentiveV2,
+    incentive_v3: &mut Incentive,
+    reward_fund: &mut RewardFund<RewardCoin>,
+    global_config: &GlobalConfig,
+    reward_pool: &mut CetusPool<CoinIn, RewardCoin>,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let mut harvest = navi.begin_approve(state, clock, oracle, storage, pool, incentive_v2, incentive_v3);
+    navi.harvest_reward_direct(
+        &mut harvest,
+        clock,
+        storage,
+        incentive_v3,
+        reward_fund,
+        global_config,
+        reward_pool,
+    );
+    navi.end_approve(state, ptr, harvest, clock, av, ctx);
+}
+
 /// Approve the staked-SUI NAVI reserve (no rewards): harvest base growth through the unstake flow,
 /// snapshot, and report.
 public fun approve_navi_sui<CoinIn, SamCoin>(
