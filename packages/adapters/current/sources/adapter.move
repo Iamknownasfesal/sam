@@ -376,8 +376,6 @@ public fun end_approve<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ) {
     let RewardHarvest { earnings, available, apr, depth } = harvest;
-    let prev_flow = self.reward_flow;
-    let prev_sync = self.reward_sync_ms;
     let (reward_apr, flow, sync_ms) = apr::accrue_reward(
         self.reward_apr,
         self.reward_flow,
@@ -388,8 +386,6 @@ public fun end_approve<CoinIn, SamCoin>(
     self.reward_apr = reward_apr;
     self.reward_flow = flow;
     self.reward_sync_ms = sync_ms;
-    let _ = prev_flow;
-    let _ = prev_sync;
 
     let total_apr = apr.add(fixed18::from_raw_u256(reward_apr));
     state.approve_protocol_request(

@@ -81,3 +81,81 @@ source = { local = "../../../vendor/current/x_oracle" }
 use_environment = "mainnet"
 manifest_digest = "96DE5C2A6D716E465E4A2D48A3A6983B747F0AC97901EF0A201C89329DC842AB"
 deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1" }
+
+[pinned.testnet.CetusClmm]
+source = { local = "../../../vendor/cetus" }
+use_environment = "testnet"
+manifest_digest = "1411D1FDF0C22D50585B5CBAA24FDB3703D06F170EB6E1AADDDB9DF1DD02693E"
+deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1" }
+
+[pinned.testnet.InterestBPS]
+source = { local = "../../libs/bps" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.InterestMath]
+source = { local = "../../libs/math" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.MoveStdlib]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "367fd808279bed26f7c64fc63160062a2ee29ab7" }
+use_environment = "testnet"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.testnet.MoveStdlib_1]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "14bf3e318215db21415c7c0ab0c01cf8d7ef594a" }
+use_environment = "testnet"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.testnet.Sam]
+source = { local = "../../sam" }
+use_environment = "testnet"
+manifest_digest = "16D33278D7A89FC40EEE6CED969A9D8FB321A2D20A4B177E83C4839217B09D9A"
+deps = { InterestBPS = "InterestBPS", InterestMath = "InterestMath", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.SamApr]
+source = { local = "../apr" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.SamCurrentAdapter]
+source = { root = true }
+use_environment = "testnet"
+manifest_digest = "E410410FC515947309EE67231998137D5C7F449F73BED2A34B287F9F686A40F3"
+deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamApr = "SamApr", current_math = "current_math", current_protocol = "current_protocol", current_x_oracle = "current_x_oracle", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.Sui]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "367fd808279bed26f7c64fc63160062a2ee29ab7" }
+use_environment = "testnet"
+manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
+deps = { MoveStdlib = "MoveStdlib" }
+
+[pinned.testnet.Sui_1]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "14bf3e318215db21415c7c0ab0c01cf8d7ef594a" }
+use_environment = "testnet"
+manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
+deps = { MoveStdlib = "MoveStdlib_1" }
+
+[pinned.testnet.current_math]
+source = { local = "../../../vendor/current/math" }
+use_environment = "testnet"
+manifest_digest = "1411D1FDF0C22D50585B5CBAA24FDB3703D06F170EB6E1AADDDB9DF1DD02693E"
+deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1" }
+
+[pinned.testnet.current_protocol]
+source = { local = "../../../vendor/current/protocol" }
+use_environment = "testnet"
+manifest_digest = "FEF90726E3423020BA572D00F2B1A12DD6F88469D0F1CD9DBA0FD1E49720ECED"
+deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1", current_math = "current_math", current_x_oracle = "current_x_oracle" }
+
+[pinned.testnet.current_x_oracle]
+source = { local = "../../../vendor/current/x_oracle" }
+use_environment = "testnet"
+manifest_digest = "1411D1FDF0C22D50585B5CBAA24FDB3703D06F170EB6E1AADDDB9DF1DD02693E"
+deps = { MoveStdlib = "MoveStdlib_1", Sui = "Sui_1" }

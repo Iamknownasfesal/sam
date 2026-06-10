@@ -79,12 +79,16 @@ public(package) fun consume<CoinIn, Witness: drop>(
     from_balance
 }
 
-public(package) fun consume_idle<CoinIn>(request: RebalanceRequest<CoinIn>): Balance<CoinIn> {
-    let RebalanceRequest { from_balance, to_witness, .. } = request;
+/// Returns the source witness alongside the balance so the consumer can verify the request was issued
+/// against its own registry (requests are typed only by `CoinIn`, not by vault).
+public(package) fun consume_idle<CoinIn>(
+    request: RebalanceRequest<CoinIn>,
+): (Balance<CoinIn>, Option<TypeName>) {
+    let RebalanceRequest { from_balance, from_witness, to_witness, .. } = request;
 
     assert!(to_witness.is_none(), errors::rebalance_witness_mismatch!());
 
-    from_balance
+    (from_balance, from_witness)
 }
 
 // === Public View Functions ===

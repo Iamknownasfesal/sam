@@ -51,7 +51,6 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     balance: Balance<CoinIn>,
     total_coin_in: u64,
     deployed_liquidity: Fixed18,
-    available_liquidity: Fixed18,
     exchange_rate: ExchangeRate,
     fees: FeeBalances<CoinIn>,
     fee_config: FeeConfig,
@@ -97,7 +96,6 @@ public(package) fun new<CoinIn, SamCoin>(
         balance: balance::zero(),
         total_coin_in: 0,
         deployed_liquidity: fixed18::zero(),
-        available_liquidity: fixed18::zero(),
         exchange_rate: exchange_rate::empty(),
         fee_config: fee_config::new(),
         fees: fee_balances::new(),
@@ -148,11 +146,6 @@ public(package) fun deposit<CoinIn, SamCoin>(
 
     state.total_coin_in = state.total_coin_in + coin_value;
 
-    let decimals = state.decimals;
-    let deposit_amount = fixed18::u64_to_fixed18(coin_value, decimals);
-
-    state.available_liquidity = state.available_liquidity.add(deposit_amount);
-
     let sam_amount = state.exchange_rate.add_coin_in_down(coin_value);
 
     // Reject deposits too small to mint a share (would otherwise round to 0 shares and donate the
@@ -189,9 +182,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     let mut coin_in_balance = state.balance.split(idle_served);
 
     let decimals = state.decimals;
-
-    state.available_liquidity =
-        state.available_liquidity.sub(fixed18::u64_to_fixed18(idle_served, decimals));
 
     state.total_coin_in = state.total_coin_in - coin_in_amount;
 
@@ -390,6 +380,9 @@ public(package) fun rebalance<CoinIn, SamCoin>(
         let amount = *amounts.borrow(i);
 
         assert!(amount > 0, errors::zero_coin_value!());
+        // A same-source-and-sink move (including idle -> idle) moves nothing but still pays the
+        // protocol's withdraw/deposit rounding, so reject it outright.
+        assert!(from_protocol != to_protocol, errors::rebalance_same_protocol!());
 
         if (from_protocol.is_some()) {
             assert!(
@@ -407,11 +400,9 @@ public(package) fun rebalance<CoinIn, SamCoin>(
 
         let mut request = rbr::new<CoinIn>(amount, from_protocol, to_protocol);
 
-        let amount_fixed18 = fixed18::u64_to_fixed18(amount, decimals);
-
         if (from_protocol.is_none()) {
-            state.available_liquidity = state.available_liquidity.sub(amount_fixed18);
-            state.deployed_liquidity = state.deployed_liquidity.add(amount_fixed18);
+            state.deployed_liquidity =
+                state.deployed_liquidity.add(fixed18::u64_to_fixed18(amount, decimals));
 
             request.fill_idle(state.balance.split(amount));
         };
@@ -532,9 +523,8 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
             // Deploy idle into the sink (sub-mint dust is skipped to avoid mint aborts).
             let from_idle = min_u64(demand, idle_left);
             if (from_idle >= MIN_DEPLOY) {
-                let amt_f = fixed18::u64_to_fixed18(from_idle, decimals);
-                state.available_liquidity = state.available_liquidity.sub(amt_f);
-                state.deployed_liquidity = state.deployed_liquidity.add(amt_f);
+                state.deployed_liquidity =
+                    state.deployed_liquidity.add(fixed18::u64_to_fixed18(from_idle, decimals));
                 let mut req = rbr::new<CoinIn>(from_idle, option::none(), option::some(sink));
                 req.fill_idle(state.balance.split(from_idle));
                 requests.push_back(req);
@@ -611,10 +601,19 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
 
     // Settle the counters against the amount actually reclaimed (zero for an unfilled request), keeping
     // them tied to real fund movement rather than the requested amount.
-    let reclaimed = request.consume_idle();
-    let reclaimed_f = fixed18::u64_to_fixed18(reclaimed.value(), state.decimals);
-    state.deployed_liquidity = state.deployed_liquidity.sub(reclaimed_f);
-    state.available_liquidity = state.available_liquidity.add(reclaimed_f);
+    let (reclaimed, from_witness) = request.consume_idle();
+    // Requests are typed only by `CoinIn`, so a reclaim filled against another vault's position (same
+    // coin, different SamCoin) could otherwise be settled here, injecting foreign funds and corrupting
+    // both vaults' liquidity counters. The source witness embeds the SamCoin, so registry membership
+    // binds the request to this vault.
+    if (from_witness.is_some()) {
+        assert!(
+            state.registry.contains_type_name(*from_witness.borrow()),
+            errors::request_vault_mismatch!(),
+        );
+    };
+    state.deployed_liquidity =
+        state.deployed_liquidity.sub(fixed18::u64_to_fixed18(reclaimed.value(), state.decimals));
     state.balance.join(reclaimed);
 }
 
@@ -626,7 +625,7 @@ fun idle_buffer_target<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u6
 }
 
 /// Fold harvested or vested `CoinIn` into the vault: lift the exchange rate, join the balance, and update
-/// the liquidity accounting. `fee` is the protocol fee already taken from the source; it is only reported
+/// `total_coin_in`. `fee` is the protocol fee already taken from the source; it is only reported
 /// in the event. With no shares outstanding, lifting the rate would let the next depositor capture the
 /// earnings 1:1 for free, so they are routed to the protocol fee balance instead.
 fun fold_earnings<CoinIn, SamCoin>(
@@ -650,8 +649,6 @@ fun fold_earnings<CoinIn, SamCoin>(
     state.exchange_rate.add_earnings(value);
     state.balance.join(earnings);
     state.total_coin_in = state.total_coin_in + value;
-    state.available_liquidity =
-        state.available_liquidity.add(fixed18::u64_to_fixed18(value, state.decimals));
     events::earnings<CoinIn>(fee, value);
 }
 
@@ -721,6 +718,9 @@ public(package) fun consume_withdraw<CoinIn, SamCoin>(
     assert!(!state.paused, errors::protocol_paused!());
 
     let (mut coin_in, witness) = request.consume();
+    // Same vault binding as `reclaim_from_protocol`: a withdraw request issued and filled by another
+    // vault on the same `CoinIn` must not settle against this state's counters.
+    assert!(state.registry.contains_type_name(witness), errors::request_vault_mismatch!());
     let gross = coin_in.value();
 
     // Settle deployed_liquidity against the gross amount the protocol actually returned (before fee),
@@ -792,10 +792,13 @@ public(package) fun deployed_liquidity<CoinIn, SamCoin>(
     state.deployed_liquidity
 }
 
+/// The idle balance as Fixed18. Derived from `balance` on demand — the u64 -> Fixed18 conversion is
+/// exact for any decimals <= 18, so a tracked field would be a duplicate of `balance` that every
+/// deposit/withdraw/rebalance pays to keep in sync.
 public(package) fun available_liquidity<CoinIn, SamCoin>(
     state: &SamStateV1<CoinIn, SamCoin>,
 ): Fixed18 {
-    state.available_liquidity
+    fixed18::u64_to_fixed18(state.balance.value(), state.decimals)
 }
 
 public(package) fun exchange_rate<CoinIn, SamCoin>(

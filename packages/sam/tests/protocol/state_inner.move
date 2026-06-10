@@ -6,10 +6,12 @@ use sam::{
     btc::BTC,
     event_wrapper::Event,
     ptr,
+    rbr,
     sam_btc::{Self, SAM_BTC},
     sam_errors as errors,
     sam_events,
-    state_inner::{Self, SamStateV1}
+    state_inner::{Self, SamStateV1},
+    wdr
 };
 use std::{type_name, unit_test::{destroy, assert_eq}};
 use sui::{
@@ -2419,6 +2421,62 @@ fun test_unregister_empty_protocol_succeeds() {
         assert_eq!(state.get_registry().length(), 1);
         assert_eq!(state.get_registry().contains<ProtocolB>(), true);
         assert_eq!(state.get_registry().contains<ProtocolA>(), false);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::ERequestVaultMismatch, location = sam::state_inner)]
+// A withdraw request whose witness is not in this vault's registry (e.g. one issued and filled by another
+// vault on the same CoinIn) must not settle against this vault's counters.
+fun test_consume_withdraw_foreign_witness_aborts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _a_adapter, _b_adapter, scenario| {
+        // ProtocolC is not registered on this vault.
+        let mut request = wdr::new<BTC>(1_000_000, type_name::with_defining_ids<ProtocolC>());
+        request.fill(balance::create_for_testing(1_000_000), ProtocolC {});
+
+        state.consume_withdraw(request, scenario.ctx()).destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::ERequestVaultMismatch, location = sam::state_inner)]
+// A reclaim sourced from a witness outside this vault's registry must not credit this vault's idle.
+fun test_reclaim_foreign_witness_aborts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _a_adapter, _b_adapter, _scenario| {
+        let mut request = rbr::new<BTC>(
+            1_000_000,
+            option::some(type_name::with_defining_ids<ProtocolC>()),
+            option::none(),
+        );
+        request.fill(balance::create_for_testing(1_000_000), ProtocolC {});
+
+        state.reclaim_from_protocol(request);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::ERebalanceSameProtocol, location = sam::state_inner)]
+// A move whose source and sink are the same protocol moves nothing while still paying the protocol's
+// withdraw/deposit rounding; the rebalance must reject it.
+fun test_rebalance_same_protocol_aborts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, _a_adapter, _b_adapter, scenario| {
+        let witness = option::some(type_name::with_defining_ids<ProtocolA>());
+        let requests = state.rebalance(
+            vector[witness],
+            vector[witness],
+            vector[1_000_000],
+            scenario.ctx(),
+        );
+        requests.destroy_empty();
     });
 
     dapp.end_with_adapters();

@@ -136,3 +136,17 @@ const EProtocolStillFunded: u64 = 19;
 public(package) macro fun protocol_still_funded(): u64 {
     19
 }
+
+#[test_only]
+const ERequestVaultMismatch: u64 = 20;
+
+public(package) macro fun request_vault_mismatch(): u64 {
+    20
+}
+
+#[test_only]
+const ERebalanceSameProtocol: u64 = 21;
+
+public(package) macro fun rebalance_same_protocol(): u64 {
+    21
+}

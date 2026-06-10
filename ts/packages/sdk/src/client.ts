@@ -159,7 +159,8 @@ export class SamClient {
       totalCoinIn: num(f.total_coin_in),
       idle: num(f.balance),
       deployedLiquidity: parseFixed18(f.deployed_liquidity),
-      availableLiquidity: parseFixed18(f.available_liquidity),
+      // No longer a stored field on-chain: the idle balance as Fixed18 (exact for <= 18 decimals).
+      availableLiquidity: num(f.balance) * 10n ** BigInt(18 - Number(f.decimals)),
       exchangeRate: { sam: exSam, coinIn: exCoinIn },
       coinInPerSam,
       samPerCoinIn: coinInPerSam === 0 ? 1 : 1 / coinInPerSam,

@@ -66,8 +66,9 @@ fun test_new_request() {
     let coin_balance = balance::create_for_testing<CoinType>(coin_amount);
     protocol_to_idle.fill(coin_balance, ProtocolA {});
 
-    let withdrawn_balance = protocol_to_idle.consume_idle();
+    let (withdrawn_balance, from_witness) = protocol_to_idle.consume_idle();
     assert_eq!(withdrawn_balance.value(), coin_amount);
+    assert_eq!(from_witness, option::some(protocol_a_type));
 
     withdrawn_balance.destroy_for_testing();
 }
@@ -87,7 +88,7 @@ fun test_witness_mismatch_fill() {
 
     rebalance_request.fill(coin_balance, ProtocolB {});
 
-    let balance = rebalance_request.consume_idle();
+    let (balance, _) = rebalance_request.consume_idle();
     balance.destroy_for_testing();
 }
 
@@ -124,6 +125,6 @@ fun test_coin_value_mismatch() {
 
     rebalance_request.fill(coin_balance, ProtocolA {});
 
-    let balance = rebalance_request.consume_idle();
+    let (balance, _) = rebalance_request.consume_idle();
     balance.destroy_for_testing();
 }
