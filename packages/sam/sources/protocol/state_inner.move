@@ -29,7 +29,8 @@ use sui::{
 /// Default idle buffer: fraction of the vault total kept liquid for instant withdrawals (bps).
 const DEFAULT_IDLE_BUFFER_BPS: u64 = 500; // 5%
 
-/// Default max fraction of a single rebalance that may go into one protocol (bps).
+/// Default cap on a single protocol's total allocation, as a fraction of the managed pool (idle surplus
+/// + all deployed funds); enforced on the protocol's rebalance target, not on one move's size (bps).
 const DEFAULT_MAX_EXPOSURE_BPS: u64 = 7000; // 70%
 
 /// Default cap on how large a share of a reserve's currently-withdrawable (unborrowed) liquidity a single
@@ -49,7 +50,6 @@ public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
     paused: bool,
     decimals: u8,
     balance: Balance<CoinIn>,
-    total_coin_in: u64,
     deployed_liquidity: Fixed18,
     exchange_rate: ExchangeRate,
     fees: FeeBalances<CoinIn>,
@@ -94,7 +94,6 @@ public(package) fun new<CoinIn, SamCoin>(
         paused: false,
         decimals: currency.decimals(),
         balance: balance::zero(),
-        total_coin_in: 0,
         deployed_liquidity: fixed18::zero(),
         exchange_rate: exchange_rate::empty(),
         fee_config: fee_config::new(),
@@ -144,8 +143,6 @@ public(package) fun deposit<CoinIn, SamCoin>(
 
     state.balance.join(coin_balance);
 
-    state.total_coin_in = state.total_coin_in + coin_value;
-
     let sam_amount = state.exchange_rate.add_coin_in_down(coin_value);
 
     // Reject deposits too small to mint a share (would otherwise round to 0 shares and donate the
@@ -187,8 +184,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
 
     let decimals = state.decimals;
 
-    state.total_coin_in = state.total_coin_in - coin_in_amount;
-
     let fee = state.fee_config.withdraw().calc_up(coin_in_balance.value());
     if (fee > 0) {
         state.fees.add_withdraw(coin_in_balance.split(fee));
@@ -223,19 +218,16 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         avail_u64.push_back(available_units);
         available_total = available_total + (available_units as u128);
 
-        let apr = {
-            let apr = protocol_liquidity.apr();
-
-            if (apr == fixed18::zero()) {
-                fixed18::one()
-            } else {
-                apr
-            }
-        };
-
         // Weight = available / apr (drain liquid, low-yield positions first). The normalization by the
-        // liquidity total cancels in `share` below, so dividing by it here would only cost gas.
-        let combined_weight = available.div_up(apr);
+        // liquidity total cancels in `share` below, so dividing by it here would only cost gas. An empty
+        // protocol weighs zero (div_up(0, apr) is always zero), so skip its u256 mul_div outright.
+        let combined_weight = if (available_units == 0) {
+            fixed18::zero()
+        } else {
+            let apr = protocol_liquidity.apr();
+            let apr = if (apr == fixed18::zero()) fixed18::one() else apr;
+            available.div_up(apr)
+        };
         total_weight = total_weight.add(combined_weight);
         weights.push_back(combined_weight);
     });
@@ -281,10 +273,16 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     let need = fixed18::u64_to_fixed18(remaining, decimals);
     let mut i = 0;
     while (i < n) {
-        let share = (*weights.borrow(i)).div_up(total_weight);
         let available = *avail_u64.borrow(i);
-        let want = share.mul_up(need).to_u64_up(decimals);
-        let take = min_u64(min_u64(want, available), remaining);
+        // Once the remainder is exhausted, or for an empty protocol, the take is zero regardless of the
+        // weighted share — skip the three u256 mul_divs that would only be clamped back to zero.
+        let take = if (remaining == 0 || available == 0) {
+            0
+        } else {
+            let share = (*weights.borrow(i)).div_up(total_weight);
+            let want = share.mul_up(need).to_u64_up(decimals);
+            min_u64(min_u64(want, available), remaining)
+        };
         amounts.push_back(take);
         remaining = remaining - take;
         i = i + 1;
@@ -416,7 +414,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
         i = i + 1;
     };
 
-    events::rebalance(
+    events::rebalance<CoinIn, SamCoin>(
         from_protocols,
         to_protocols,
         amounts,
@@ -475,7 +473,11 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let total = idle + total_current;
     let buffer = state.idle_buffer_target();
     let pool = if (total > buffer) total - buffer else 0;
-    if (pool == 0) return requests;
+    // pool == 0 with nothing deployed (fresh/empty vault poke) genuinely has nothing to do. With funds
+    // still deployed, fall through: every target computes to zero, the deploy loops no-op, and the
+    // trailing idle-refill loop reclaims whatever is still withdrawable back into idle — the behavior a
+    // full de-risk (idle_buffer_bps = 10_000) or an over-buffer drift is supposed to produce.
+    if (pool == 0 && total_current == 0) return requests;
 
     // Idle available to deploy this round (only the surplus above the buffer).
     let idle_left_init = if (idle > buffer) idle - buffer else 0;
@@ -500,10 +502,17 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         } else {
             pl.apr().div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals)
         };
-        // Cap the target at a fraction of this reserve's own depth, so a high-APR but shallow market
-        // can't be over-allocated into a position the vault could not later exit.
-        let depth_cap = (((pl.depth().to_u64(decimals) as u128) * (max_depth_bps as u128)) / 10_000) as u64;
-        let t = min_u64(min_u64(want, max_per), depth_cap);
+        // When the APR-weighted want is zero (e.g. a freshly registered protocol whose learned APR is
+        // still zero while others have yield) the target is zero regardless of the depth cap, so skip
+        // its Fixed18 conversion. Otherwise cap the target at a fraction of this reserve's own depth, so
+        // a high-APR but shallow market can't be over-allocated into a position the vault couldn't exit.
+        let t = if (want == 0) {
+            0
+        } else {
+            let depth_cap =
+                (((pl.depth().to_u64(decimals) as u128) * (max_depth_bps as u128)) / 10_000) as u64;
+            min_u64(min_u64(want, max_per), depth_cap)
+        };
         target.push_back(t);
         let cur = *current.borrow(i);
         supply.push_back(if (cur > t) cur - t else 0);
@@ -514,6 +523,10 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let mut ev_to = vector[];
     let mut ev_amounts = vector[];
     let mut idle_left = idle_left_init;
+    // Sum the idle actually deployed and fold it into deployed_liquidity once at the end: nothing in the
+    // loop reads the counter, and u64_to_fixed18 is exactly distributive over u64 addition for
+    // decimals <= 18, so a single conversion of the total is bit-identical to per-sink conversions.
+    let mut deployed_from_idle = 0;
 
     // For each under-target protocol, fund its deficit from idle first, then from over-target protocols.
     let mut s = 0;
@@ -527,8 +540,6 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
             // Deploy idle into the sink (sub-mint dust is skipped to avoid mint aborts).
             let from_idle = min_u64(demand, idle_left);
             if (from_idle >= MIN_DEPLOY) {
-                state.deployed_liquidity =
-                    state.deployed_liquidity.add(fixed18::u64_to_fixed18(from_idle, decimals));
                 let mut req = rbr::new<CoinIn, SamCoin>(from_idle, option::none(), option::some(sink));
                 req.fill_idle(state.balance.split(from_idle));
                 requests.push_back(req);
@@ -537,6 +548,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
                 ev_amounts.push_back(from_idle);
                 idle_left = idle_left - from_idle;
                 demand = demand - from_idle;
+                deployed_from_idle = deployed_from_idle + from_idle;
             };
 
             // Move the rest directly from over-target protocols (source -> sink; idle untouched).
@@ -582,10 +594,15 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         src = src + 1;
     };
 
+    if (deployed_from_idle > 0) {
+        state.deployed_liquidity =
+            state.deployed_liquidity.add(fixed18::u64_to_fixed18(deployed_from_idle, decimals));
+    };
+
     // An on-target pass produces no requests (the common case for every deposit_and_rebalance and
     // keeper poke between drifts); skip the event so it does not pollute the indexed activity feed.
     if (!ev_amounts.is_empty()) {
-        events::rebalance(ev_from, ev_to, ev_amounts, ctx.sender());
+        events::rebalance<CoinIn, SamCoin>(ev_from, ev_to, ev_amounts, ctx.sender());
     };
 
     requests
@@ -615,10 +632,12 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
     state.balance.join(reclaimed);
 }
 
-/// The idle-buffer target in base units: `idle_buffer_bps` of the vault total.
+/// The idle-buffer target in base units: `idle_buffer_bps` of the vault total. The vault total is read
+/// from the exchange rate's `coin_in` — the single source of truth for total underlying (it tracks the
+/// identical value a separate `total_coin_in` field used to duplicate on every deposit/withdraw/fold).
 fun idle_buffer_target<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
     let buffer =
-        ((state.total_coin_in as u128) * (state.allocation_config.idle_buffer_bps as u128)) / 10_000;
+        ((state.exchange_rate.coin_in() as u128) * (state.allocation_config.idle_buffer_bps as u128)) / 10_000;
     buffer as u64
 }
 
@@ -640,14 +659,13 @@ fun fold_earnings<CoinIn, SamCoin>(
     };
     if (state.exchange_rate.sam() == 0) {
         state.fees.add_protocol(earnings);
-        events::earnings<CoinIn>(fee + value, 0);
+        events::earnings<CoinIn, SamCoin>(fee + value, 0);
         return
     };
 
     state.exchange_rate.add_earnings(value);
     state.balance.join(earnings);
-    state.total_coin_in = state.total_coin_in + value;
-    events::earnings<CoinIn>(fee, value);
+    events::earnings<CoinIn, SamCoin>(fee, value);
 }
 
 public(package) fun consume_protocol_earnings<CoinIn, SamCoin>(
@@ -657,7 +675,11 @@ public(package) fun consume_protocol_earnings<CoinIn, SamCoin>(
     let (mut earnings, approvals) = state.registry.consume(ptr);
 
     let earnings_fee = state.fee_config.protocol().calc_up(earnings.value());
-    state.fees.add_protocol(earnings.split(earnings_fee));
+    // Guard the split: between harvests (the hot path of every user action) earnings and the fee are
+    // zero, and an unconditional split(0)+join is wasted work — matching the deposit/withdraw fee sites.
+    if (earnings_fee > 0) {
+        state.fees.add_protocol(earnings.split(earnings_fee));
+    };
     state.fold_earnings(earnings, earnings_fee);
 
     approvals
@@ -675,11 +697,12 @@ public(package) fun add_incentive<CoinIn, SamCoin>(
     assert!(incentive.value() > 0, errors::zero_coin_value!());
     accrue_incentive(state, clock);
 
+    let now = clock.timestamp_ms();
     state.incentive.reserve.join(incentive);
     state.incentive.total = state.incentive.reserve.value();
     state.incentive.released = 0;
-    state.incentive.start_ms = clock.timestamp_ms();
-    state.incentive.end_ms = clock.timestamp_ms() + duration_ms;
+    state.incentive.start_ms = now;
+    state.incentive.end_ms = now + duration_ms;
 }
 
 /// Fold the amount of the incentive stream that has vested since the last call into the vault's earnings.
@@ -778,7 +801,7 @@ public(package) fun balance<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>
 }
 
 public(package) fun total_coin_in<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
-    state.total_coin_in
+    state.exchange_rate.coin_in()
 }
 
 public(package) fun deployed_liquidity<CoinIn, SamCoin>(

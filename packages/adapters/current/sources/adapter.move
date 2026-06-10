@@ -80,7 +80,7 @@ public struct CurrentAdapter<phantom CoinIn, phantom SamCoin> has key, store {
 /// A hot-potato accumulator for one approve cycle. `begin_approve` opens it (learning the APR, harvesting
 /// base growth, snapshotting liquidity); `harvest_reward_native` / `harvest_reward_swap` fold in any number
 /// of rewards; `end_approve` reports the combined earnings and records the routing point.
-public struct RewardHarvest<phantom CoinIn> {
+public struct RewardHarvest<phantom CoinIn, phantom SamCoin> {
     earnings: Balance<CoinIn>,
     available: Fixed18,
     apr: Fixed18,
@@ -265,7 +265,7 @@ public fun begin_approve<CoinIn, SamCoin>(
     x_oracle: &XOracle,
     clock: &Clock,
     ctx: &mut TxContext,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     // Falls back to reporting our own position as depth (no reserve-cash hint): callers that can read the
     // reserve cash off-chain should use `begin_approve_with_depth` so a fresh adapter isn't stranded at zero.
     let reserve_cash = self.coin_in;
@@ -284,7 +284,7 @@ public fun begin_approve_with_depth<CoinIn, SamCoin>(
     reserve_cash: u64,
     clock: &Clock,
     ctx: &mut TxContext,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     let earnings = self.redeem_growth(app, market, registry, x_oracle, clock, ctx);
     self.snapshot(state, earnings, reserve_cash)
 }
@@ -353,7 +353,7 @@ fun snapshot<CoinIn, SamCoin>(
     state: &SAMState<CoinIn, SamCoin>,
     earnings: Balance<CoinIn>,
     reserve_cash: u64,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     let decimals = state.decimals();
     let withdrawable = if (reserve_cash < self.coin_in) reserve_cash else self.coin_in;
     RewardHarvest {
@@ -370,7 +370,7 @@ public fun end_approve<CoinIn, SamCoin>(
     self: &mut CurrentAdapter<CoinIn, SamCoin>,
     state: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: &mut ProtocolRequest<CoinIn>,
-    harvest: RewardHarvest<CoinIn>,
+    harvest: RewardHarvest<CoinIn, SamCoin>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
@@ -406,7 +406,7 @@ public fun end_approve<CoinIn, SamCoin>(
 /// vault) directly into the harvest. No swap, so no floor.
 public fun harvest_reward_native<CoinIn, SamCoin>(
     self: &mut CurrentAdapter<CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<CoinIn>,
+    harvest: &mut RewardHarvest<CoinIn, SamCoin>,
     app: &ProtocolApp,
     market: &mut Market<MainMarket>,
     reward_type: u8,
@@ -435,7 +435,7 @@ public fun harvest_reward_native<CoinIn, SamCoin>(
 /// floor so a sub-floor swap that would round to zero is kept to compound into the next harvest.
 public fun harvest_reward_swap<CoinIn, SamCoin, RewardCoin>(
     self: &mut CurrentAdapter<CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<CoinIn>,
+    harvest: &mut RewardHarvest<CoinIn, SamCoin>,
     app: &ProtocolApp,
     market: &mut Market<MainMarket>,
     global_config: &GlobalConfig,

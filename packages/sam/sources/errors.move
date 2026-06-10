@@ -111,13 +111,24 @@ public(package) macro fun insufficient_liquidity(): u64 {
 
 // === Vector Errors ===
 
+#[test_only]
+const EVectorLengthMismatch: u64 = 14;
+
 public(package) macro fun vector_length_mismatch(): u64 {
     14
 }
 
+// 15 retired — do not reuse.
+
+#[test_only]
+const EInvalidAllocationConfig: u64 = 16;
+
 public(package) macro fun invalid_allocation_config(): u64 {
     16
 }
+
+#[test_only]
+const EZeroSharesMinted: u64 = 17;
 
 public(package) macro fun zero_shares_minted(): u64 {
     17

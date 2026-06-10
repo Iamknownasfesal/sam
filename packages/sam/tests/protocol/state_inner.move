@@ -315,6 +315,70 @@ fun test_rebalance_optimal_on_target_emits_no_event() {
 }
 
 #[test]
+// Full de-risk: with idle_buffer_bps = 10_000 the managed pool computes to zero (buffer >= total), but
+// funds are still deployed, so rebalance_optimal must fall through the pool == 0 guard and reclaim every
+// deployed position back into idle (source -> none) rather than silently no-op'ing.
+fun test_rebalance_optimal_full_derisk_reclaims_all() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+        sam_coin.burn_for_testing();
+
+        // Deploy 475M into each of A and B (the default 5% idle buffer).
+        let from = vector[option::none(), option::none()];
+        let to = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut deploy = state.rebalance(from, to, vector[475_000_000, 475_000_000], scenario.ctx());
+        b_adapter.balance.join(state.allocate_to_protocol(deploy.pop_back(), ProtocolB {}));
+        a_adapter.balance.join(state.allocate_to_protocol(deploy.pop_back(), ProtocolA {}));
+        a_adapter.available = fixed18::u64_to_fixed18(475_000_000, 9);
+        b_adapter.available = fixed18::u64_to_fixed18(475_000_000, 9);
+        deploy.destroy_empty();
+
+        // Pull the idle buffer to 100%: every protocol target becomes zero.
+        state.set_allocation_config(10_000, 7_000, 5_000);
+
+        let mut ptr = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(&mut ptr, ProtocolA {}, a_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+        registry.approve_request(&mut ptr, ProtocolB {}, b_adapter.available, fixed18::u64_to_fixed18(1_000_000_000_000, 9), fixed18::zero(), balance::zero());
+        let liquidity = state.consume_protocol_earnings(ptr);
+
+        let mut requests = state.rebalance_optimal(&liquidity, scenario.ctx());
+
+        // Every request is a reclaim into idle; together they drain both protocols.
+        let mut reclaimed = 0;
+        while (!requests.is_empty()) {
+            let mut req = requests.pop_back();
+            assert_eq!(req.to_witness().is_none(), true);
+            let from = *req.from_witness().borrow();
+            let amt = req.amount();
+            reclaimed = reclaimed + amt;
+            if (from == type_name::with_defining_ids<ProtocolA>()) {
+                req.fill(a_adapter.balance.split(amt), ProtocolA {});
+            } else {
+                req.fill(b_adapter.balance.split(amt), ProtocolB {});
+            };
+            state.reclaim_from_protocol(req);
+        };
+        requests.destroy_empty();
+
+        // 950M deployed reclaimed back to the 50M idle => the full 1e9 is liquid again.
+        assert_eq!(reclaimed, 950_000_000);
+        assert_eq!(state.balance(), 1_000_000_000);
+        assert_eq!(state.deployed_liquidity().to_u64(9), 0);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
 // Depth cap binds: A has the higher APR but a shallow reserve, so its target is capped at
 // max_depth_bps (50%) of its depth, below both its APR-weighted want and the exposure cap.
 fun test_rebalance_optimal_depth_cap_binds() {

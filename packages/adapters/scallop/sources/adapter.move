@@ -6,7 +6,7 @@ module sam_scallop::scallop_adapter;
 use interest_math::fixed18::{Self, Fixed18};
 use math::u64;
 use sam_apr::apr;
-use protocol::{market::Market, mint, redeem, reserve::MarketCoin, version::Version};
+use protocol::{accrue_interest, market::Market, mint, redeem, reserve::MarketCoin, version::Version};
 use sam::{
     acl::AdminWitness,
     ptr::ProtocolRequest,
@@ -112,6 +112,13 @@ fun redeem_exact<Pool, CoinIn, SamCoin>(
 ): Balance<CoinIn> {
     self.coin_in = self.coin_in - amount;
 
+    // Scallop accrues interest inside `redeem` and pays out at the post-accrual price; accrue first so the
+    // balance-sheet read below matches it exactly (idempotent within the same second). Otherwise
+    // amount_to_redeem is sized against a stale, lower total_value, the payout overshoots into dust, and
+    // in the cash-constrained case the fresh accrual can push the redeem past the reserve's withdrawable
+    // cash and abort the whole withdrawal instead of under-filling within the wdr tolerance.
+    accrue_interest::accrue_interest_for_market(sca_version, market, clock);
+
     let (
         balance_sheet_cash,
         balance_sheet_debt,
@@ -128,7 +135,8 @@ fun redeem_exact<Pool, CoinIn, SamCoin>(
     // Clamp to the held MarketCoins: minting floors the MarketCoins received while crediting the full
     // underlying to coin_in, so accumulated dust makes the requested redeem exceed the held position on a
     // full drain, which would abort the split. The dust shortfall stays as protocol yield.
-    let amount_to_redeem = if (amount_to_redeem > self.balance.value()) self.balance.value() else amount_to_redeem;
+    let held = self.balance.value();
+    let amount_to_redeem = if (amount_to_redeem > held) held else amount_to_redeem;
 
     // A request below one MarketCoin's value floors to zero; Scallop's redeem aborts on a zero redeem
     // amount, so deliver nothing and let the under-fill be absorbed instead.
@@ -241,6 +249,10 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
 ): Balance<CoinIn> {
     let market_coin_amount = self.balance.value();
 
+    // Accrue before reading the balance sheet so total_value (and the learned ratio) match the
+    // post-accrual price the redeem below pays out at; idempotent within the same second.
+    accrue_interest::accrue_interest_for_market(sca_version, market, clock);
+
     let (
         balance_sheet_cash,
         balance_sheet_debt,
@@ -277,6 +289,18 @@ fun redeem_interest<Pool, CoinIn, SamCoin>(
     // If we've earned interest (current value > original deposit)
     if (current_value > self.coin_in) {
         let interest_earned = current_value - self.coin_in;
+
+        // Clamp the harvest to the reserve's withdrawable cash (cash - revenue). Redeeming beyond it
+        // aborts inside Scallop (reserve requires cash - redeem >= revenue), and because this runs in
+        // every approval cycle — which ptr::consume requires from every protocol — that abort would
+        // freeze every deposit/withdraw/rebalance of the whole vault while the reserve is illiquid.
+        // The deferred interest stays in the position and is harvested once liquidity returns.
+        let withdrawable = if (balance_sheet_cash > balance_sheet_revenue) {
+            balance_sheet_cash - balance_sheet_revenue
+        } else {
+            0
+        };
+        let interest_earned = if (interest_earned > withdrawable) withdrawable else interest_earned;
 
         // Calculate how many market coins correspond to the interest earned
         let amount_to_redeem = u64::mul_div(

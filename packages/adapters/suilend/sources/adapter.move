@@ -65,7 +65,7 @@ public struct SuilendAdapter<phantom Pool, phantom CoinIn, phantom SamCoin> has 
 /// number of rewards, so a reserve paying several reward tokens is handled by N calls rather than a
 /// fixed-arity variant; `end_approve` reports the combined earnings and records the routing point. It has
 /// no abilities, so an opened approval cannot be dropped without being finalized.
-public struct RewardHarvest<phantom Pool, phantom CoinIn> {
+public struct RewardHarvest<phantom Pool, phantom CoinIn, phantom SamCoin> {
     earnings: Balance<CoinIn>,
     available: Fixed18,
     apr: Fixed18,
@@ -313,7 +313,7 @@ public fun begin_approve<Pool, CoinIn, SamCoin>(
     clock: &Clock,
     rate_limiter_exemption: Option<RateLimiterExemption<Pool, CoinIn>>,
     ctx: &mut TxContext,
-): RewardHarvest<Pool, CoinIn> {
+): RewardHarvest<Pool, CoinIn, SamCoin> {
     self.learn_apr_from_ratio(lending_market, clock);
     let earnings = self.redeem_growth(lending_market, clock, rate_limiter_exemption, ctx);
     self.snapshot(state, lending_market, earnings)
@@ -326,15 +326,17 @@ fun snapshot<Pool, CoinIn, SamCoin>(
     state: &SAMState<CoinIn, SamCoin>,
     lending_market: &LendingMarket<Pool>,
     earnings: Balance<CoinIn>,
-): RewardHarvest<Pool, CoinIn> {
+): RewardHarvest<Pool, CoinIn, SamCoin> {
     let decimals = state.decimals();
+    // `reserve<P,T>()` linearly scans every reserve in the market (TypeName equality per element), so read
+    // its withdrawable `available_amount` once and derive both fields: `available` is our position capped
+    // by it (so a withdraw is never sized beyond what the reserve can return), `depth` is the cash itself.
+    let available_amount = lending_market.reserve<Pool, CoinIn>().available_amount();
+    let available = if (available_amount < self.coin_in) available_amount else self.coin_in;
     RewardHarvest {
         earnings,
-        available: self.get_available_liquidity(lending_market, decimals),
-        depth: fixed18::u64_to_fixed18(
-            lending_market.reserve<Pool, CoinIn>().available_amount(),
-            decimals,
-        ),
+        available: fixed18::u64_to_fixed18(available, decimals),
+        depth: fixed18::u64_to_fixed18(available_amount, decimals),
         apr: self.get_apr(),
     }
 }
@@ -344,7 +346,7 @@ fun snapshot<Pool, CoinIn, SamCoin>(
 /// `CoinIn/Mid` pool. Call once per reward token the reserve emits.
 public fun harvest_reward<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<Pool, CoinIn>,
+    harvest: &mut RewardHarvest<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     global_config: &GlobalConfig,
     reward_pool: &mut CetusPool<RewardCoin, Mid>,
@@ -370,7 +372,7 @@ public fun harvest_reward<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
 /// `Mid/Mid` pool). Buffered below the redeem floor like the two-hop route.
 public fun harvest_reward_direct<Pool, CoinIn, SamCoin, RewardCoin>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<Pool, CoinIn>,
+    harvest: &mut RewardHarvest<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     global_config: &GlobalConfig,
     reward_pool: &mut CetusPool<CoinIn, RewardCoin>,
@@ -405,7 +407,7 @@ public fun end_approve<Pool, CoinIn, SamCoin>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
     state: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: &mut ProtocolRequest<CoinIn>,
-    harvest: RewardHarvest<Pool, CoinIn>,
+    harvest: RewardHarvest<Pool, CoinIn, SamCoin>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
@@ -543,7 +545,7 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
 /// `RewardCoin`; `mid_pool` is the CoinIn/SUI pool.
 public fun harvest_reward_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<Pool, CoinIn>,
+    harvest: &mut RewardHarvest<Pool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     global_config: &GlobalConfig,
     lst_info: &mut LiquidStakingInfo<RewardCoin>,
@@ -571,7 +573,7 @@ public fun harvest_reward_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
 /// Suilend reserve's sSUI emission, which the plain staked approve leaves unharvested.
 public fun harvest_reward_lst_native<Pool, SamCoin, RewardCoin: drop>(
     self: &mut SuilendAdapter<Pool, SUI, SamCoin>,
-    harvest: &mut RewardHarvest<Pool, SUI>,
+    harvest: &mut RewardHarvest<Pool, SUI, SamCoin>,
     lending_market: &mut LendingMarket<Pool>,
     lst_info: &mut LiquidStakingInfo<RewardCoin>,
     system_state: &mut SuiSystemState,
@@ -691,7 +693,7 @@ public fun begin_approve_sui<Pool, SamCoin>(
     rate_limiter_exemption: Option<RateLimiterExemption<Pool, SUI>>,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
-): RewardHarvest<Pool, SUI> {
+): RewardHarvest<Pool, SUI, SamCoin> {
     let earnings = redeem_growth_sui(self, lending_market, clock, rate_limiter_exemption, system_state, ctx);
     self.snapshot(state, lending_market, earnings)
 }
@@ -888,20 +890,6 @@ fun restake_excess<Pool, SamCoin>(
     );
 
     redeemed
-}
-
-fun get_available_liquidity<Pool, CoinIn, SamCoin>(
-    self: &SuilendAdapter<Pool, CoinIn, SamCoin>,
-    lending_market: &LendingMarket<Pool>,
-    decimals: u8,
-): Fixed18 {
-    let available_liquidity = lending_market.reserve<Pool, CoinIn>().available_amount();
-
-    // Return the minimum of coin_in and available_liquidity
-    // This ensures we don't try to withdraw more than what's available in the reserve
-    let amount = if (available_liquidity < self.coin_in) available_liquidity else self.coin_in;
-
-    fixed18::u64_to_fixed18(amount, decimals)
 }
 
 fun get_apr<Pool, CoinIn, SamCoin>(self: &SuilendAdapter<Pool, CoinIn, SamCoin>): Fixed18 {

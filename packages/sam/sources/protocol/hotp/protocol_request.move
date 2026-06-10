@@ -46,12 +46,10 @@ public(package) fun remove<StructRule>(registry: &mut ProtocolRegistry) {
 }
 
 public(package) fun request<CoinIn>(): ProtocolRequest<CoinIn> {
-    let request = ProtocolRequest {
+    ProtocolRequest {
         approvals: vec_map::empty(),
         earnings: balance::zero(),
-    };
-
-    request
+    }
 }
 
 public(package) fun approve_request<CoinIn, ProtocolWitness: drop>(

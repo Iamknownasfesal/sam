@@ -88,7 +88,7 @@ public struct NaviAdapter<phantom CoinIn, phantom SamCoin> has key, store {
 /// reserve paying several reward tokens is handled by N calls rather than a fixed-arity variant;
 /// `end_approve` reports the combined earnings and records the routing point. It has no abilities, so an
 /// opened approval cannot be dropped without being finalized.
-public struct RewardHarvest<phantom CoinIn> {
+public struct RewardHarvest<phantom CoinIn, phantom SamCoin> {
     earnings: Balance<CoinIn>,
     available: Fixed18,
     apr: Fixed18,
@@ -334,7 +334,7 @@ public fun begin_approve<CoinIn, SamCoin>(
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     let earnings = redeem_growth(self, clock, oracle, storage, pool, incentive_v2, incentive_v3);
     self.snapshot(state, storage, pool, earnings)
 }
@@ -464,7 +464,7 @@ public fun begin_approve_sui<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     let earnings = redeem_growth_sui(
         self,
         clock,
@@ -486,7 +486,7 @@ public fun begin_approve_sui<CoinIn, SamCoin>(
 /// pool, and `reward_fund` the NAVI fund paying `RewardCoin`. Call once per reward token the reserve emits.
 public fun harvest_reward<CoinIn, SamCoin, RewardCoin, Mid>(
     self: &mut NaviAdapter<CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<CoinIn>,
+    harvest: &mut RewardHarvest<CoinIn, SamCoin>,
     clock: &Clock,
     storage: &mut Storage,
     incentive_v3: &mut Incentive,
@@ -514,7 +514,7 @@ public fun harvest_reward<CoinIn, SamCoin, RewardCoin, Mid>(
 /// `Mid/Mid` pool). Buffered below the redeem floor like the two-hop route.
 public fun harvest_reward_direct<CoinIn, SamCoin, RewardCoin>(
     self: &mut NaviAdapter<CoinIn, SamCoin>,
-    harvest: &mut RewardHarvest<CoinIn>,
+    harvest: &mut RewardHarvest<CoinIn, SamCoin>,
     clock: &Clock,
     storage: &mut Storage,
     incentive_v3: &mut Incentive,
@@ -548,7 +548,7 @@ public fun end_approve<CoinIn, SamCoin>(
     self: &mut NaviAdapter<CoinIn, SamCoin>,
     state: &mut SAMState<CoinIn, SamCoin>,
     protocol_request: &mut ProtocolRequest<CoinIn>,
-    harvest: RewardHarvest<CoinIn>,
+    harvest: RewardHarvest<CoinIn, SamCoin>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
@@ -592,7 +592,7 @@ fun snapshot<CoinIn, SamCoin>(
     storage: &mut Storage,
     pool: &Pool<CoinIn>,
     earnings: Balance<CoinIn>,
-): RewardHarvest<CoinIn> {
+): RewardHarvest<CoinIn, SamCoin> {
     let decimals = state.decimals();
     // The reserve's withdrawable cash (supplied - borrowed). `available` is our position capped by it, so
     // a withdraw is never sized beyond what NAVI can return; `depth` is the cash itself, the cap basis.

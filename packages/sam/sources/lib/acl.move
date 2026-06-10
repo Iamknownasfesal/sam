@@ -111,8 +111,12 @@ public fun start_transfer<T>(
 }
 
 public fun finish_transfer<T>(mut super_admin: SuperAdmin<T>, ctx: &mut TxContext) {
+    // `start` is `u64::max_value!()` when no transfer is pending (initial state and after every completed
+    // transfer), so `start + THREE_EPOCHS` would overflow and abort with a raw VM arithmetic error. Guard
+    // the sentinel first so the call surfaces the intended error code; `&&` short-circuits the add.
     assert!(
-        ctx.epoch() > super_admin.start + THREE_EPOCHS,
+        super_admin.start != u64::max_value!()
+            && ctx.epoch() > super_admin.start + THREE_EPOCHS,
         errors::invalid_super_admin_transfer_epoch!(),
     );
 

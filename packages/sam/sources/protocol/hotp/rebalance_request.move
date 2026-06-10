@@ -72,11 +72,22 @@ public(package) fun consume<CoinIn, SamCoin, Witness: drop>(
     request: RebalanceRequest<CoinIn, SamCoin>,
     _: Witness,
 ): Balance<CoinIn> {
-    let RebalanceRequest { from_balance, mut to_witness, .. } = request;
+    let RebalanceRequest { amount, from_balance, from_witness: _, to_witness } = request;
 
+    // Non-mutating compare (like `fill`): a reclaim request (to = none) misrouted here aborts with the
+    // intended witness-mismatch code instead of `std::option::extract`'s EOPTION_NOT_SET.
     assert!(
-        to_witness.extract() == type_name::with_defining_ids<Witness>(),
+        to_witness == option::some(type_name::with_defining_ids<Witness>()),
         errors::rebalance_witness_mismatch!(),
+    );
+
+    // Same under-fill envelope as `wdr::consume`: adapters clamp redemptions to their real held
+    // position, so a rounding/dust shortfall (up to ~0.001% + 100 base units) settles, but a request
+    // routed into the sink with its source leg never filled (from_balance far below `amount`) aborts
+    // rather than silently depositing nothing while its Rebalance event already claimed the move.
+    assert!(
+        amount - from_balance.value() <= amount / 100_000 + 100,
+        errors::coin_value_mismatch!(),
     );
 
     from_balance

@@ -58,6 +58,7 @@ public struct Earnings has copy, drop {
     fee_taken: u64,
     earnings_value: u64,
     earnings_coin: TypeName,
+    sam_coin: TypeName,
 }
 
 public struct Rebalance has copy, drop {
@@ -65,6 +66,8 @@ public struct Rebalance has copy, drop {
     to_protocols: vector<Option<TypeName>>,
     amounts: vector<u64>,
     rebalancer: address,
+    coin_in: TypeName,
+    sam_coin: TypeName,
 }
 
 public struct NewState has copy, drop {
@@ -161,15 +164,16 @@ public(package) fun protocol_withdraw<CoinIn, SamCoin>(
     });
 }
 
-public(package) fun earnings<CoinIn>(fee_taken: u64, earnings_value: u64) {
+public(package) fun earnings<CoinIn, SamCoin>(fee_taken: u64, earnings_value: u64) {
     emit_event(Earnings {
         fee_taken,
         earnings_value,
         earnings_coin: type_name::with_defining_ids<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
     });
 }
 
-public(package) fun rebalance(
+public(package) fun rebalance<CoinIn, SamCoin>(
     from_protocols: vector<Option<TypeName>>,
     to_protocols: vector<Option<TypeName>>,
     amounts: vector<u64>,
@@ -180,6 +184,8 @@ public(package) fun rebalance(
         to_protocols,
         amounts,
         rebalancer,
+        coin_in: type_name::with_defining_ids<CoinIn>(),
+        sam_coin: type_name::with_defining_ids<SamCoin>(),
     });
 }
 

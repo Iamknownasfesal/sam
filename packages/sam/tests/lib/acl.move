@@ -245,7 +245,7 @@ macro fun tx<$T>(
 }
 
 fun new_acl<T>(scenario: &mut Scenario): (ACL<T>, SuperAdmin<T>) {
-    acl::new<A>(scenario.ctx());
+    acl::new<T>(scenario.ctx());
 
     scenario.next_tx(ADMIN);
 

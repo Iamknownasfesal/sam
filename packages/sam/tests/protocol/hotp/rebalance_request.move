@@ -130,3 +130,41 @@ fun test_coin_value_mismatch() {
     let balance = rebalance_request.consume_idle();
     balance.destroy_for_testing();
 }
+
+#[test, expected_failure(abort_code = errors::ECoinValueMismatch, location = sam::rbr)]
+// A move request routed into the sink with its source leg never filled (from_balance == 0, far below
+// `amount`) must abort instead of silently depositing nothing while its Rebalance event claimed the move.
+fun test_consume_grossly_underfilled_aborts() {
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
+    let protocol_b_type = type_name::with_defining_ids<ProtocolB>();
+
+    // source = A, sink = B; never fill the from-side.
+    let rebalance_request = rbr::new<CoinType, SamCoinType>(
+        1_000_000,
+        option::some(protocol_a_type),
+        option::some(protocol_b_type),
+    );
+
+    let balance = rebalance_request.consume(ProtocolB {});
+    balance.destroy_for_testing();
+}
+
+#[test]
+// A move filled within the dust tolerance (~0.001% + 100 units) settles, mirroring wdr::consume.
+fun test_consume_within_dust_tolerance() {
+    let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
+    let protocol_b_type = type_name::with_defining_ids<ProtocolB>();
+
+    let mut rebalance_request = rbr::new<CoinType, SamCoinType>(
+        1_000_000,
+        option::some(protocol_a_type),
+        option::some(protocol_b_type),
+    );
+
+    // Shortfall of 100 == 1_000_000 / 100_000 + 100, the exact tolerance.
+    rebalance_request.fill(balance::create_for_testing<CoinType>(999_900), ProtocolA {});
+
+    let balance = rebalance_request.consume(ProtocolB {});
+    assert_eq!(balance.value(), 999_900);
+    balance.destroy_for_testing();
+}

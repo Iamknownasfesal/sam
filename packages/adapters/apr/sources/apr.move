@@ -102,7 +102,11 @@ public fun accrue_reward(
     last_ms: u64,
     now_ms: u64,
 ): (u256, u64, u64) {
-    if (last_ms == 0) return (prev_apr, flow, now_ms); // first observation: start the clock
+    // First observation: start the clock and drop any pre-clock flow. That flow accrued over an unknown
+    // (possibly long) pre-clock window; annualizing it over the first measured window would spike the
+    // routing weight at bootstrap. The flow's value is already credited to earnings, so zeroing the
+    // accumulator here loses nothing — it only prevents the one-cycle weight spike.
+    if (last_ms == 0) return (prev_apr, 0, now_ms);
     if (flow == 0 || principal == 0) return (prev_apr, flow, last_ms);
 
     let computed = realized(0, principal, principal + flow, last_ms, now_ms);
