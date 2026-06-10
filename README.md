@@ -109,13 +109,13 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 
 | Package | ID |
 | --- | --- |
-| sam (core) | `0x1617106ec413cc226e0c2f8af70b46a881648d1c0e4ef095c36dc530ab731671` |
-| apr | `0xdd109e23e9895c6bc3841225ea665a0283ec4d5a19b104cc952585e7c3628589` |
-| scallop adapter | `0xf49b173bd59ce73c6fad9376c6a6b6715ddad77232a8883f914555061070261a` |
-| suilend adapter | `0x45c2cab550ce9b05b12c053cc79af6a23f4afc829da00192262e89f638de8539` |
-| navi adapter | `0xe13804ca8f9c7ddf015c7f3e18e055608cc586a92f560732d392a181e09cf34f` |
-| samSUI vault | `0xc1a68dd4691a4b441f3acd98d19c5f50935c9bf280788b3b16d82a9b6de05acc` |
-| samUSDC vault | `0x3729584fc6542c0134ad3c360ac1fbf685d2167eccc027dc3aff500b2fc644c0` |
+| sam (core) | `0x5ac0f948102c72f09f048d83d817feb26288edf035e71e3e59b74260f4df806d` |
+| apr | `0xf31c521a1031735e5557f16eafb1b5f884390e4ba7d81790443b7af9b79ac518` |
+| scallop adapter | `0x6e581aee69eed6b8b5126d637c0ee5343fc91f2bb15773df71a0d50764ffac15` |
+| suilend adapter | `0x16ff76cc5090df2a18566877d2ead4a64321ec0664715d3f5db6b2d3b63ef974` |
+| navi adapter | `0xcc99467b38fa4a9c9c990d093ffaf08fb65198c2166bc61eb36b238f9756b02b` |
+| samSUI vault | `0x495af1a97c8954e2a7c2a50762e162416d2bd45916c2d011968f1e691909314f` |
+| samUSDC vault | `0x4edbcc8dc54d9733fa6f2301d083069d324b685cdd9375446996c8c7ea5b8bbd` |
 
 See [`docs`-style notes below](#operations) for running the keeper, monitoring, and the upgrade cascade.
 
