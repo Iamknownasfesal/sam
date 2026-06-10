@@ -189,7 +189,15 @@ fun redeem_exact<CoinIn, SamCoin>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
+    // coin_in tracks the deposited principal, but each redeem burns cTokens rounded up while coin_in only
+    // drops by the requested amount, so over many withdrawals coin_in drifts above the underlying value
+    // the held cTokens still back. Asking withdraw_as_coin for more than that splits more cTokens than the
+    // obligation holds and aborts (ctoken_table 203), which would freeze the whole withdraw. Clamp to the
+    // real held value; the dust shortfall settles within the wdr/rbr under-fill envelope.
+    let amount = amount.min(self.withdrawable_value(market));
+
     self.coin_in = self.coin_in - amount;
+    if (amount == 0) return balance::zero<CoinIn>();
 
     let redeemed = current_withdraw::withdraw_as_coin<MainMarket, CoinIn>(
         app,
@@ -203,6 +211,19 @@ fun redeem_exact<CoinIn, SamCoin>(
     ).into_balance();
 
     self.buffer_excess(redeemed, amount)
+}
+
+/// The underlying value the obligation's held cTokens currently back, i.e. the most this adapter can
+/// actually redeem. `coin_in` can sit above this by accumulated rounding dust (see `redeem_exact`).
+fun withdrawable_value<CoinIn, SamCoin>(
+    self: &CurrentAdapter<CoinIn, SamCoin>,
+    market: &Market<MainMarket>,
+): u64 {
+    let coin_type = type_name::with_defining_ids<CoinIn>();
+    let ctoken_amount = market
+        .borrow_obligation<MainMarket>(self.obligation_owner_cap.id())
+        .ctoken_amount_by_coin<MainMarket>(coin_type);
+    float::floor(float::mul_u64(market.exchange_rate<MainMarket>(coin_type), ctoken_amount))
 }
 
 /// Cap `redeemed` at `amount`; the excess (an over-delivery on the redeem) is buffered as raw CoinIn and
