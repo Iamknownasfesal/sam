@@ -1018,10 +1018,11 @@ fun test_withdraw_after_rebalance_with_earnings_and_apr() {
         coin.join(coin_in_b);
         coin.join(coin_in_a);
 
-        // 1 unit stays in the vault (virtual-shares dust), so the full exit returns 1 less and leaves
-        // total_coin_in / deployed at 1 rather than exactly 0.
+        // Rounding leaves 1 unit unredeemed in protocol B, so the full exit returns 1 less. Burning the last
+        // share clears the coin_in accounting to a clean zero (so the next deposit prices 1:1); the 1 stranded
+        // unit stays physically deployed in B and surfaces as a negligible earning later.
         assert_eq!(coin.value(), 1_000_599_999);
-        assert_eq!(state.total_coin_in(), 1);
+        assert_eq!(state.total_coin_in(), 0);
         assert_eq!(state.available_liquidity().to_u64(9), 0);
         assert_eq!(state.deployed_liquidity().to_u64(9), 1);
 

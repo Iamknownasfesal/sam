@@ -37,10 +37,16 @@ public(package) fun sub_sam_down(self: &mut ExchangeRate, shares: u64): u64 {
     let underlying = to_coin_in_down(self, shares);
     self.coin_in = self.coin_in - (underlying as u128);
     self.sam = self.sam - (shares as u128);
+    // Rounding down on the way out leaves coin_in dust once the last share is burned; it backs no shares, so
+    // clear it to keep the empty vault at a clean 1:1 for the next deposit.
+    if (self.sam == 0) self.coin_in = 0;
     underlying
 }
 
 public(package) fun add_coin_in_down(self: &mut ExchangeRate, underlying: u64): u64 {
+    // Any coin_in held while there are no shares is unowned dust (from a prior full exit or earnings credited
+    // to an empty vault); drop it before pricing so it cannot dilute the first depositor back in.
+    if (self.sam == 0) self.coin_in = 0;
     let shares = to_sam_down(self, underlying);
     self.coin_in = self.coin_in + (underlying as u128);
     self.sam = self.sam + (shares as u128);
