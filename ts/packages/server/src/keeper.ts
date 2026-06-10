@@ -72,7 +72,7 @@ export class Keeper {
     this.status.lastTickAt = Date.now();
     for (const vault of this.sam.vaults()) {
       try {
-        const tx = this.sam.buildRebalanceTx(vault.id, this.address);
+        const tx = await this.sam.buildRebalanceTx(vault.id, this.address);
         const res = await this.sui.signAndExecuteTransaction({
           signer: this.signer,
           transaction: tx,

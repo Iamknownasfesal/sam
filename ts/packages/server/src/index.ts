@@ -324,7 +324,7 @@ const app = new Elysia()
   .post(
     '/api/tx/buy',
     async ({ body }) => {
-      const tx = sam.buildBuyTx(body.vaultId, BigInt(body.amount), body.sender);
+      const tx = await sam.buildBuyTx(body.vaultId, BigInt(body.amount), body.sender);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
     },
@@ -342,7 +342,7 @@ const app = new Elysia()
       const ids = coins.data.map((c) => c.coinObjectId);
       if (!ids.length) throw new Error('no samCoin balance for sender');
       const amount = body.amount != null ? BigInt(body.amount) : undefined;
-      const tx = sam.buildRedeemTx(body.vaultId, ids, body.sender, amount);
+      const tx = await sam.buildRedeemTx(body.vaultId, ids, body.sender, amount);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
     },
@@ -359,7 +359,7 @@ const app = new Elysia()
   .post(
     '/api/tx/rebalance',
     async ({ body }) => {
-      const tx = sam.buildRebalanceTx(body.vaultId, body.sender);
+      const tx = await sam.buildRebalanceTx(body.vaultId, body.sender);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
     },

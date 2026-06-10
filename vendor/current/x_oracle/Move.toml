@@ -1,0 +1,11 @@
+[package]
+name = "current_x_oracle"
+edition = "2024"
+published-at = "0x144c57d6014488bc71c0902bddff482af090d13e2c61333ed903fe088220a92c"
+
+[dependencies]
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/mainnet", override = true }
+MoveStdlib = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "framework/mainnet", override = true }
+
+[addresses]
+x_oracle = "0x144c57d6014488bc71c0902bddff482af090d13e2c61333ed903fe088220a92c"

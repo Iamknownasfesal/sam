@@ -172,11 +172,11 @@ async function exec(label: string, tx: Transaction): Promise<boolean> {
 }
 
 async function doBuy() {
-  const tx = sam.buildBuyTx(VAULT, 30_000_000n, SENDER); // 0.03 SUI
+  const tx = await sam.buildBuyTx(VAULT, 30_000_000n, SENDER); // 0.03 SUI
   if (await exec('buy', tx)) stats.txs.buy++;
 }
 async function doRebalance() {
-  const tx = sam.buildRebalanceTx(VAULT, SENDER);
+  const tx = await sam.buildRebalanceTx(VAULT, SENDER);
   if (await exec('rebalance', tx)) stats.txs.rebalance++;
 }
 async function doRedeem(amount: bigint) {

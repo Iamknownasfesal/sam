@@ -32,11 +32,11 @@ export interface VaultState {
 }
 
 export interface ProtocolAllocation {
-  /** Allocation key: 'scallop' | 'suilend:<market>' | 'navi'. */
-  protocol: 'scallop' | 'navi' | string;
+  /** Allocation key: 'scallop' | 'suilend:<market>' | 'navi' | 'current'. */
+  protocol: 'scallop' | 'navi' | 'current' | string;
   /** Base protocol of this allocation. */
-  protocolKind: 'scallop' | 'suilend' | 'navi';
-  /** Suilend market id ('main' | 'ember' | 'matrixdock'); undefined for scallop/navi. */
+  protocolKind: 'scallop' | 'suilend' | 'navi' | 'current';
+  /** Suilend market id ('main' | 'ember' | 'matrixdock'); undefined for scallop/navi/current. */
   market?: string;
   /** Human label, e.g. 'Suilend (Ember)'. */
   label: string;

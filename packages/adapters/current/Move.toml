@@ -1,0 +1,17 @@
+[package]
+name = "SamCurrentAdapter"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+
+[dependencies]
+Sam = { local = "../../sam" }
+SamApr = { local = "../apr" }
+InterestMath = { local = "../../libs/math" }
+CetusClmm = { local = "../../../vendor/cetus" }
+current_protocol = { local = "../../../vendor/current/protocol" }
+current_x_oracle = { local = "../../../vendor/current/x_oracle" }
+current_math = { local = "../../../vendor/current/math" }
+
+[addresses]
+sam_current_adapter = "0x0"
