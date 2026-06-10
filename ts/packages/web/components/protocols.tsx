@@ -6,6 +6,7 @@ const LOGOS: Record<string, string> = {
   scallop: '/protocols/scallop.png',
   suilend: '/protocols/suilend.png',
   navi: '/protocols/navi.png',
+  current: '/protocols/current.png',
 };
 
 export const protocolLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);

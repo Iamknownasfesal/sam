@@ -10,10 +10,10 @@ export interface ApyStats {
 }
 
 export interface Allocation {
-  /** Key: 'scallop' | 'suilend:<market>' | 'navi'. */
+  /** Key: 'scallop' | 'suilend:<market>' | 'navi' | 'current'. */
   protocol: string;
   /** Base protocol. */
-  protocolKind: 'scallop' | 'suilend' | 'navi';
+  protocolKind: 'scallop' | 'suilend' | 'navi' | 'current';
   /** Suilend market id ('main'|'ember'|'matrixdock'), or null. */
   market: string | null;
   /** Display label, e.g. 'Suilend (Ember)'. */
