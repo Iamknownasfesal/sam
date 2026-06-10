@@ -565,6 +565,35 @@ public fun harvest_reward_lst<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     harvest.earnings.join(swapped);
 }
 
+/// Staked-SUI variant of `harvest_reward_lst`: claim the LST reward (e.g. sSUI) on the staked SUI reserve,
+/// redeem it back to SUI (1:1 unstake) and fold it directly, since the vault coin is already SUI so no Cetus
+/// swap is needed. Buffered below the floor to compound into the next harvest. This captures the samSUI
+/// Suilend reserve's sSUI emission, which the plain staked approve leaves unharvested.
+public fun harvest_reward_lst_native<Pool, SamCoin, RewardCoin: drop>(
+    self: &mut SuilendAdapter<Pool, SUI, SamCoin>,
+    harvest: &mut RewardHarvest<Pool, SUI>,
+    lending_market: &mut LendingMarket<Pool>,
+    lst_info: &mut LiquidStakingInfo<RewardCoin>,
+    system_state: &mut SuiSystemState,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    let claimed = self.claim_rewards<Pool, SUI, SamCoin, RewardCoin>(lending_market, clock, ctx);
+    let min_redeem = self.min_reward_redeem;
+
+    // Below the floor, keep accumulating in the protocol (do not pay out to the keeper).
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_redeem) {
+        return
+    };
+    let reward = buffer_take<RewardCoin>(&mut self.id);
+
+    // Redeem the LST back to SUI (1:1 unstake; works for any amount) and fold; CoinIn is SUI, no swap.
+    let sui = liquid_staking::redeem<RewardCoin>(lst_info, reward.into_coin(ctx), system_state, ctx)
+        .into_balance();
+    self.reward_flow = self.reward_flow + sui.value();
+    harvest.earnings.join(sui);
+}
+
 /// Claim + buffer the LST reward; redeem and swap to CoinIn once the buffer is large enough.
 fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
     self: &mut SuilendAdapter<Pool, CoinIn, SamCoin>,

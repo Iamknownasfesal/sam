@@ -90,6 +90,9 @@ export interface CurrentRefs {
    * price (8000010), so `refresh_usd_price` copies this (Pyth-keeper-fresh) feed into the x_oracle in the
    * same PTB before any withdraw. */
   pythPriceInfo: string;
+  /** Reward coin types this reserve emits, for display (includes native rewards folded directly with no
+   * swap, which carry no `rewardPools` entry). */
+  rewardCoins: string[];
   /** Pinned Cetus `Pool<CoinIn, RewardCoin>` per reward coin that must be swapped to `CoinIn`. */
   rewardPools: { rewardCoinType: string; pool: string }[];
 }
@@ -119,6 +122,9 @@ export type SuilendReward =
   | { kind: 'none' }
   /** An LST reward (e.g. sSUI): redeemed back to SUI via its liquid-staking object, then SUI -> CoinIn. */
   | { kind: 'lst'; cetusConfig: string; lstInfo: string; midPool: string; rewardType: string }
+  /** An LST reward on the staked-SUI reserve (CoinIn is SUI): redeemed back to SUI and folded directly, no
+   * swap. Used for samSUI's Suilend sSUI emission. */
+  | { kind: 'lst-native'; lstInfo: string; rewardType: string }
   /** A plain token reward (e.g. BLUE, DEEP): swapped to CoinIn via the 2-hop Cetus route
    * `RewardCoin -> Mid -> CoinIn`. `rewardIndex` is the market's reward-emission slot (deploy-time). */
   | {
@@ -265,7 +271,7 @@ export const MAINNET: SamConfig = {
     samType: '0x5ac0f948102c72f09f048d83d817feb26288edf035e71e3e59b74260f4df806d',
     apr: '0xf31c521a1031735e5557f16eafb1b5f884390e4ba7d81790443b7af9b79ac518',
     scallop: '0x6e581aee69eed6b8b5126d637c0ee5343fc91f2bb15773df71a0d50764ffac15',
-    suilend: '0x02fb3c19deeefd3adc87c40631d10be89bd8fa22934936f16782ee415a2a6fdd',
+    suilend: '0x021e2b48cbbbd29c35ce594bfae260d24ab942e5d9613b15ecba0425469746d2',
     naviAdapter: '0xe0d3c395ad1d54d11d295688b6db0f80180c7563ed1e62103294ddba9f150481',
     current: '0x8773593b73b7ed05294f14ecf492fd089e67ed456e693ee751ee69823b4a5f68',
     samSui: '0x7e27219b5615f53c84c6b4d15b8a2bc63359a54789d8f1350a4f1131fad4a1a2',
@@ -300,7 +306,8 @@ export const MAINNET: SamConfig = {
           poolType: SUILEND_MAIN_POOL,
           reserveArrayIndex: 0,
           staked: true,
-          reward: { kind: 'none' },
+          // Staked SUI reserve pays sSUI: redeem sSUI -> SUI (SpringSUI) and fold directly (vault coin is SUI).
+          reward: { kind: 'lst-native', lstInfo: SSUI_LST_INFO, rewardType: SSUI_TYPE },
         },
       ],
       navi: {
@@ -320,6 +327,8 @@ export const MAINNET: SamConfig = {
         depositRewardManager: CURRENT_SUI_REWARD_MANAGER,
         reserveBalance: CURRENT_SUI_RESERVE,
         pythPriceInfo: CURRENT_SUI_PYTH,
+        // SUI deposit reward, folded directly (native, no swap).
+        rewardCoins: [SUI_TYPE],
         rewardPools: [],
       },
     },
@@ -398,6 +407,7 @@ export const MAINNET: SamConfig = {
         depositRewardManager: CURRENT_USDC_REWARD_MANAGER,
         reserveBalance: CURRENT_USDC_RESERVE,
         pythPriceInfo: CURRENT_USDC_PYTH,
+        rewardCoins: [SUI_TYPE],
         rewardPools: [{ rewardCoinType: SUI_TYPE, pool: USDC_SUI_POOL }],
       },
     },
@@ -432,6 +442,7 @@ export function vaultRewards(vault: VaultConfig): string[] {
   const set = new Set<string>();
   for (const m of vault.suilendMarkets) for (const r of marketRewards(m)) set.add(r);
   if (vault.navi.rewards) set.add(rewardSymbol(vault.navi.rewards.rewardType));
+  if (vault.current) for (const c of vault.current.rewardCoins) set.add(rewardSymbol(c));
   return [...set];
 }
 

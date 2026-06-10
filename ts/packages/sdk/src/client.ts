@@ -196,7 +196,7 @@ export class SamClient {
             {
               protocol: 'current',
               protocolKind: 'current' as const,
-              rewards: vault.current.rewardPools.map((p) => rewardSymbol(p.rewardCoinType)),
+              rewards: vault.current.rewardCoins.map((c) => rewardSymbol(c)),
               adapterId: vault.current.adapter,
             },
           ]

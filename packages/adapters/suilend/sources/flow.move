@@ -127,6 +127,31 @@ public fun approve_suilend_sui<SuilendPool, SamCoin>(
     suilend.end_approve(state, ptr, harvest, clock, av, ctx);
 }
 
+/// Approve the staked-SUI Suilend reserve and harvest its LST emission (e.g. sSUI): snapshot + base growth,
+/// then claim the reward, redeem it to SUI and fold it directly (no swap, the vault coin is SUI).
+public fun approve_suilend_sui_lst<SuilendPool, SamCoin, RewardCoin: drop>(
+    state: &mut SAMState<SUI, SamCoin>,
+    ptr: &mut ProtocolRequest<SUI>,
+    suilend: &mut SuilendAdapter<SuilendPool, SUI, SamCoin>,
+    lending_market: &mut LendingMarket<SuilendPool>,
+    lst_info: &mut LiquidStakingInfo<RewardCoin>,
+    system_state: &mut SuiSystemState,
+    clock: &Clock,
+    av: &AllowedVersions,
+    ctx: &mut TxContext,
+) {
+    let mut harvest = suilend.begin_approve_sui(
+        state,
+        lending_market,
+        clock,
+        option::none(),
+        system_state,
+        ctx,
+    );
+    suilend.harvest_reward_lst_native(&mut harvest, lending_market, lst_info, system_state, clock, ctx);
+    suilend.end_approve(state, ptr, harvest, clock, av, ctx);
+}
+
 /// Deploy one Suilend market's share of the rebalance requests; return the rest untouched. Allocation is
 /// deposit-side, so it is identical for staked and non-staked reserves.
 public fun allocate_suilend<SuilendPool, CoinIn, SamCoin>(

@@ -91,7 +91,13 @@ function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: Su
   const o = (id: string) => tx.object(id);
   const base = [o(r.state), ptr, o(m.adapter), o(m.lendingMarket)];
   if (m.staked) {
-    tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_sui`, typeArguments: [m.poolType, r.samCoinType], arguments: [...base, o(r.SYS), o(r.CLOCK), avs] });
+    const sr = m.reward;
+    if (HARVEST_REWARDS && sr.kind === 'lst-native') {
+      // Staked SUI reserve paying sSUI: claim, redeem sSUI -> SUI, fold directly (no swap).
+      tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_sui_lst`, typeArguments: [m.poolType, r.samCoinType, sr.rewardType], arguments: [...base, o(sr.lstInfo), o(r.SYS), o(r.CLOCK), avs] });
+    } else {
+      tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_sui`, typeArguments: [m.poolType, r.samCoinType], arguments: [...base, o(r.SYS), o(r.CLOCK), avs] });
+    }
     return;
   }
   const rw = m.reward;
