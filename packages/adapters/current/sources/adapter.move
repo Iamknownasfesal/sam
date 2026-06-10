@@ -189,22 +189,30 @@ fun redeem_exact<CoinIn, SamCoin>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance<CoinIn> {
-    // coin_in tracks the deposited principal, but each redeem burns cTokens rounded up while coin_in only
-    // drops by the requested amount, so over many withdrawals coin_in drifts above the underlying value
-    // the held cTokens still back. Asking withdraw_as_coin for more than that splits more cTokens than the
-    // obligation holds and aborts (ctoken_table 203), which would freeze the whole withdraw. Clamp to the
-    // real held value; the dust shortfall settles within the wdr/rbr under-fill envelope.
-    let amount = amount.min(self.withdrawable_value(market));
+    let coin_type = type_name::with_defining_ids<CoinIn>();
+    let held_ctokens = market
+        .borrow_obligation<MainMarket>(self.obligation_owner_cap.id())
+        .ctoken_amount_by_coin<MainMarket>(coin_type);
+    let exchange_rate = market.exchange_rate<MainMarket>(coin_type);
+    // The held cTokens back at most this much underlying; coin_in can sit above it by rounding dust, so cap
+    // the requested amount at the real held value. The shortfall settles within the wdr/rbr under-fill envelope.
+    let amount = amount.min(float::floor(float::mul_u64(exchange_rate, held_ctokens)));
 
-    self.coin_in = self.coin_in - amount;
+    // The held value can also sit a few units above coin_in once supply interest has accrued past the tracked
+    // principal but below the harvest floor, so drop coin_in by at most itself rather than underflowing.
+    self.coin_in = if (self.coin_in > amount) self.coin_in - amount else 0;
     if (amount == 0) return balance::zero<CoinIn>();
 
+    // withdraw_as_coin redeems a cToken amount, not an underlying amount. Convert the underlying target to
+    // cTokens (rounded up so the redeemed coin covers it) and cap at the held balance so the split can never
+    // ask for more cTokens than the obligation holds (which would abort ctoken_table::split_ctoken, 203).
+    let ctokens = float::ceil(float::div(float::from(amount), exchange_rate)).min(held_ctokens);
     let redeemed = current_withdraw::withdraw_as_coin<MainMarket, CoinIn>(
         app,
         market,
         &self.obligation_owner_cap,
         registry,
-        amount,
+        ctokens,
         x_oracle,
         clock,
         ctx,
@@ -348,13 +356,16 @@ fun redeem_growth<CoinIn, SamCoin>(
         let growth = current_value - self.coin_in;
         // A sub-cToken redeem floors to zero and Current aborts on it; leave such dust to compound.
         if (growth >= MIN_HARVEST) {
+            // withdraw_as_coin redeems a cToken amount; convert the underlying growth to cTokens (rounded down
+            // so the harvest never reaches into principal) before redeeming.
+            let ctokens = float::floor(float::div(float::from(growth), exchange_rate));
             earnings.join(
                 current_withdraw::withdraw_as_coin<MainMarket, CoinIn>(
                     app,
                     market,
                     &self.obligation_owner_cap,
                     registry,
-                    growth,
+                    ctokens,
                     x_oracle,
                     clock,
                     ctx,
