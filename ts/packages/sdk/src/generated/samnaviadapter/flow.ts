@@ -138,6 +138,74 @@ export function approveNaviReward(options: ApproveNaviRewardOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface ApproveNaviRewardDirectArguments {
+    state: RawTransactionArgument<string>;
+    ptr: TransactionArgument;
+    navi: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rewardFund: RawTransactionArgument<string>;
+    globalConfig: RawTransactionArgument<string>;
+    rewardPool: RawTransactionArgument<string>;
+    av: TransactionArgument;
+}
+export interface ApproveNaviRewardDirectOptions {
+    package?: string;
+    arguments: ApproveNaviRewardDirectArguments | [
+        state: RawTransactionArgument<string>,
+        ptr: TransactionArgument,
+        navi: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rewardFund: RawTransactionArgument<string>,
+        globalConfig: RawTransactionArgument<string>,
+        rewardPool: RawTransactionArgument<string>,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Approve a non-staked NAVI reserve whose reward token is paired directly with
+ * `CoinIn` on Cetus: harvest base growth, then claim `RewardCoin` and swap it in a
+ * single hop on the `CoinIn/RewardCoin` pool (e.g. a raw SUI emission on a USDC
+ * vault, where no two-hop route exists).
+ */
+export function approveNaviRewardDirect(options: ApproveNaviRewardDirectOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["state", "ptr", "navi", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rewardFund", "globalConfig", "rewardPool", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'flow',
+        function: 'approve_navi_reward_direct',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface ApproveNaviSuiArguments {
     state: RawTransactionArgument<string>;
     ptr: TransactionArgument;

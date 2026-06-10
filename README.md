@@ -109,11 +109,11 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 
 | Package | ID |
 | --- | --- |
-| sam (core) | `0x5ac0f948102c72f09f048d83d817feb26288edf035e71e3e59b74260f4df806d` |
+| sam (core) | `0xaa203358f8f1a0cb1842f3a2897c19a8f3f9f25610e439d1125cb62d57cbdd58` |
 | apr | `0xf31c521a1031735e5557f16eafb1b5f884390e4ba7d81790443b7af9b79ac518` |
 | scallop adapter | `0x6e581aee69eed6b8b5126d637c0ee5343fc91f2bb15773df71a0d50764ffac15` |
-| suilend adapter | `0x16ff76cc5090df2a18566877d2ead4a64321ec0664715d3f5db6b2d3b63ef974` |
-| navi adapter | `0xcc99467b38fa4a9c9c990d093ffaf08fb65198c2166bc61eb36b238f9756b02b` |
+| suilend adapter | `0x02fb3c19deeefd3adc87c40631d10be89bd8fa22934936f16782ee415a2a6fdd` |
+| navi adapter | `0xe0d3c395ad1d54d11d295688b6db0f80180c7563ed1e62103294ddba9f150481` |
 | samSUI vault | `0x495af1a97c8954e2a7c2a50762e162416d2bd45916c2d011968f1e691909314f` |
 | samUSDC vault | `0x4edbcc8dc54d9733fa6f2301d083069d324b685cdd9375446996c8c7ea5b8bbd` |
 

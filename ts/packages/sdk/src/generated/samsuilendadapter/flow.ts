@@ -176,6 +176,60 @@ export function approveSuilendReward(options: ApproveSuilendRewardOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface ApproveSuilendRewardDirectArguments {
+    state: RawTransactionArgument<string>;
+    ptr: TransactionArgument;
+    suilend: RawTransactionArgument<string>;
+    lendingMarket: RawTransactionArgument<string>;
+    globalConfig: RawTransactionArgument<string>;
+    rewardPool: RawTransactionArgument<string>;
+    av: TransactionArgument;
+}
+export interface ApproveSuilendRewardDirectOptions {
+    package?: string;
+    arguments: ApproveSuilendRewardDirectArguments | [
+        state: RawTransactionArgument<string>,
+        ptr: TransactionArgument,
+        suilend: RawTransactionArgument<string>,
+        lendingMarket: RawTransactionArgument<string>,
+        globalConfig: RawTransactionArgument<string>,
+        rewardPool: RawTransactionArgument<string>,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Approve a non-staked Suilend reserve whose reward token is paired directly with
+ * `CoinIn` on Cetus: snapshot, then claim `RewardCoin` and swap it in a single hop
+ * on the `CoinIn/RewardCoin` pool (e.g. a raw SUI emission on a USDC vault, where
+ * no two-hop route exists).
+ */
+export function approveSuilendRewardDirect(options: ApproveSuilendRewardDirectOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-suilend';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x2::clock::Clock',
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["state", "ptr", "suilend", "lendingMarket", "globalConfig", "rewardPool", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'flow',
+        function: 'approve_suilend_reward_direct',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface ApproveSuilendSuiArguments {
     state: RawTransactionArgument<string>;
     ptr: TransactionArgument;

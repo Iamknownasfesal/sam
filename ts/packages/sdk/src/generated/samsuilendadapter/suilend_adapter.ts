@@ -477,6 +477,55 @@ export function harvestReward(options: HarvestRewardOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface HarvestRewardDirectArguments {
+    self: RawTransactionArgument<string>;
+    harvest: TransactionArgument;
+    lendingMarket: RawTransactionArgument<string>;
+    globalConfig: RawTransactionArgument<string>;
+    rewardPool: RawTransactionArgument<string>;
+}
+export interface HarvestRewardDirectOptions {
+    package?: string;
+    arguments: HarvestRewardDirectArguments | [
+        self: RawTransactionArgument<string>,
+        harvest: TransactionArgument,
+        lendingMarket: RawTransactionArgument<string>,
+        globalConfig: RawTransactionArgument<string>,
+        rewardPool: RawTransactionArgument<string>
+    ];
+    typeArguments: [
+        string,
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Fold one liquidity-mining reward that is paired directly with `CoinIn` on Cetus
+ * into the harvest, swapped in a single hop on the admin-pinned
+ * `CoinIn/RewardCoin` pool (e.g. a raw SUI emission on a USDC vault, where the
+ * canonical pool is `CoinIn/SUI` and the two-hop route would need an impossible
+ * `Mid/Mid` pool). Buffered below the redeem floor like the two-hop route.
+ */
+export function harvestRewardDirect(options: HarvestRewardDirectOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-suilend';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x2::clock::Clock'
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "harvest", "lendingMarket", "globalConfig", "rewardPool"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'suilend_adapter',
+        function: 'harvest_reward_direct',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface EndApproveArguments {
     self: RawTransactionArgument<string>;
     state: RawTransactionArgument<string>;
