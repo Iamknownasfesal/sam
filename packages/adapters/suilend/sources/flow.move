@@ -156,13 +156,13 @@ public fun approve_suilend_sui_lst<SuilendPool, SamCoin, RewardCoin: drop>(
 /// deposit-side, so it is identical for staked and non-staked reserves.
 public fun allocate_suilend<SuilendPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     suilend: &mut SuilendAdapter<SuilendPool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<SuilendPool>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
@@ -181,13 +181,13 @@ public fun allocate_suilend<SuilendPool, CoinIn, SamCoin>(
 /// through unchanged.
 public fun fill_rebalance_suilend<SuilendPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     suilend: &mut SuilendAdapter<SuilendPool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<SuilendPool>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -201,14 +201,14 @@ public fun fill_rebalance_suilend<SuilendPool, CoinIn, SamCoin>(
 /// Staked-SUI variant of `fill_rebalance_suilend`: withdraws through the unstake flow.
 public fun fill_rebalance_suilend_sui<SuilendPool, SamCoin>(
     state: &mut SAMState<SUI, SamCoin>,
-    requests: vector<RebalanceRequest<SUI>>,
+    requests: vector<RebalanceRequest<SUI, SamCoin>>,
     suilend: &mut SuilendAdapter<SuilendPool, SUI, SamCoin>,
     lending_market: &mut LendingMarket<SuilendPool>,
     system_state: &mut SuiSystemState,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<SUI>> {
+): vector<RebalanceRequest<SUI, SamCoin>> {
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -222,13 +222,13 @@ public fun fill_rebalance_suilend_sui<SuilendPool, SamCoin>(
 /// Fill one non-staked Suilend market's withdraw requests; leave the rest.
 public fun fill_suilend<SuilendPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<WithdrawRequest<CoinIn>>,
+    requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     suilend: &mut SuilendAdapter<SuilendPool, CoinIn, SamCoin>,
     lending_market: &mut LendingMarket<SuilendPool>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<CoinIn>> {
+): vector<WithdrawRequest<CoinIn, SamCoin>> {
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -242,14 +242,14 @@ public fun fill_suilend<SuilendPool, CoinIn, SamCoin>(
 /// Fill the staked-SUI Suilend market's withdraw requests via the unstake flow; leave the rest.
 public fun fill_suilend_sui<SuilendPool, SamCoin>(
     state: &mut SAMState<SUI, SamCoin>,
-    requests: vector<WithdrawRequest<SUI>>,
+    requests: vector<WithdrawRequest<SUI, SamCoin>>,
     suilend: &mut SuilendAdapter<SuilendPool, SUI, SamCoin>,
     lending_market: &mut LendingMarket<SuilendPool>,
     system_state: &mut SuiSystemState,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<SUI>> {
+): vector<WithdrawRequest<SUI, SamCoin>> {
     let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {

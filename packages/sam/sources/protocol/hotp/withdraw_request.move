@@ -7,7 +7,10 @@ use sam::sam_errors as errors;
 use std::type_name::{Self, TypeName};
 use sui::balance::{Self, Balance};
 
-public struct WithdrawRequest<phantom CoinIn> {
+/// `SamCoin` binds the request to its issuing vault at the type level: a `(CoinIn, SamCoin)` pair
+/// identifies exactly one vault (the share coin's treasury is unique), so a request filled against one
+/// vault's position can never be settled against another vault sharing the same `CoinIn`.
+public struct WithdrawRequest<phantom CoinIn, phantom SamCoin> {
     coin_amount: u64,
     balance: Balance<CoinIn>,
     witness: TypeName,
@@ -15,17 +18,20 @@ public struct WithdrawRequest<phantom CoinIn> {
 
 // === Public View Functions ===
 
-public fun get_coin_amount<CoinIn>(request: &WithdrawRequest<CoinIn>): u64 {
+public fun get_coin_amount<CoinIn, SamCoin>(request: &WithdrawRequest<CoinIn, SamCoin>): u64 {
     request.coin_amount
 }
 
-public fun get_witness<CoinIn>(request: &WithdrawRequest<CoinIn>): TypeName {
+public fun get_witness<CoinIn, SamCoin>(request: &WithdrawRequest<CoinIn, SamCoin>): TypeName {
     request.witness
 }
 
 // === Package Functions ===
 
-public(package) fun new<CoinIn>(coin_amount: u64, witness: TypeName): WithdrawRequest<CoinIn> {
+public(package) fun new<CoinIn, SamCoin>(
+    coin_amount: u64,
+    witness: TypeName,
+): WithdrawRequest<CoinIn, SamCoin> {
     WithdrawRequest {
         coin_amount,
         balance: balance::zero(),
@@ -33,8 +39,8 @@ public(package) fun new<CoinIn>(coin_amount: u64, witness: TypeName): WithdrawRe
     }
 }
 
-public(package) fun fill<CoinIn, WithdrawRequestWitness: drop>(
-    request: &mut WithdrawRequest<CoinIn>,
+public(package) fun fill<CoinIn, SamCoin, WithdrawRequestWitness: drop>(
+    request: &mut WithdrawRequest<CoinIn, SamCoin>,
     coin_in: Balance<CoinIn>,
     _: WithdrawRequestWitness,
 ) {
@@ -57,7 +63,9 @@ public(package) fun fill<CoinIn, WithdrawRequestWitness: drop>(
 /// full requested amount, so the shortfall is absorbed by the withdrawer, not the vault. Beyond the
 /// tolerance the consume aborts: a request cannot be settled without running its adapter fill, which
 /// would otherwise forfeit the unfilled amount as principal no accounting path can reach.
-public(package) fun consume<CoinIn>(request: WithdrawRequest<CoinIn>): (Balance<CoinIn>, TypeName) {
+public(package) fun consume<CoinIn, SamCoin>(
+    request: WithdrawRequest<CoinIn, SamCoin>,
+): (Balance<CoinIn>, TypeName) {
     let WithdrawRequest { coin_amount, balance, witness } = request;
 
     // `fill` bounds the balance at `coin_amount`, so the subtraction cannot underflow.

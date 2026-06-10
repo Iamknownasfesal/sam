@@ -197,7 +197,7 @@ public fun allocate_to_protocol<CoinIn, SamCoin>(
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-    rebalance_request: RebalanceRequest<CoinIn>,
+    rebalance_request: RebalanceRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
@@ -233,7 +233,7 @@ public fun withdraw_wdr<CoinIn, SamCoin>(
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-    withdraw_request: &mut WithdrawRequest<CoinIn>,
+    withdraw_request: &mut WithdrawRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
@@ -269,7 +269,7 @@ public fun withdraw_rbr<CoinIn, SamCoin>(
     pool: &mut Pool<CoinIn>,
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
-    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    rebalance_request: &mut RebalanceRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
@@ -353,7 +353,7 @@ public fun withdraw_wdr_sui<CoinIn, SamCoin>(
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
     system_state: &mut SuiSystemState,
-    withdraw_request: &mut WithdrawRequest<CoinIn>,
+    withdraw_request: &mut WithdrawRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {
@@ -392,7 +392,7 @@ public fun withdraw_rbr_sui<CoinIn, SamCoin>(
     incentive_v2: &mut IncentiveV2,
     incentive_v3: &mut Incentive,
     system_state: &mut SuiSystemState,
-    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    rebalance_request: &mut RebalanceRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ) {

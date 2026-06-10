@@ -15,12 +15,15 @@ public struct ProtocolB has drop {}
 #[test_only]
 public struct CoinType {}
 
+#[test_only]
+public struct SamCoinType {}
+
 #[test]
 fun test_new_withdraw_request() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
+    let mut withdraw_request = wdr::new<CoinType, SamCoinType>(coin_amount, protocol_a_type);
 
     assert_eq!(withdraw_request.get_coin_amount(), coin_amount);
     assert_eq!(withdraw_request.get_witness(), protocol_a_type);
@@ -39,7 +42,7 @@ fun test_witness_mismatch() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
+    let mut withdraw_request = wdr::new<CoinType, SamCoinType>(coin_amount, protocol_a_type);
 
     // Create balance with correct amount
     let coin_balance = balance::create_for_testing<CoinType>(coin_amount);
@@ -55,7 +58,7 @@ fun test_amount_mismatch() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut withdraw_request = wdr::new<CoinType>(coin_amount, protocol_a_type);
+    let mut withdraw_request = wdr::new<CoinType, SamCoinType>(coin_amount, protocol_a_type);
 
     // Create balance with incorrect amount
     let coin_balance = balance::create_for_testing<CoinType>(coin_amount + 100);
@@ -68,7 +71,7 @@ fun test_amount_mismatch() {
 
 #[test]
 fun test_consume_within_dust_tolerance() {
-    let mut withdraw_request = wdr::new<CoinType>(1000, type_name::with_defining_ids<ProtocolA>());
+    let mut withdraw_request = wdr::new<CoinType, SamCoinType>(1000, type_name::with_defining_ids<ProtocolA>());
 
     // Shortfall of 100 is exactly the absolute tolerance (1000 / 100_000 + 100).
     withdraw_request.fill(balance::create_for_testing<CoinType>(900), ProtocolA {});
@@ -83,7 +86,7 @@ fun test_consume_within_dust_tolerance() {
 
 #[test, expected_failure(abort_code = errors::EWithdrawAmountMismatch, location = sam::wdr)]
 fun test_consume_unfilled_aborts() {
-    let withdraw_request = wdr::new<CoinType>(1000, type_name::with_defining_ids<ProtocolA>());
+    let withdraw_request = wdr::new<CoinType, SamCoinType>(1000, type_name::with_defining_ids<ProtocolA>());
 
     // Consuming without running the adapter fill must abort, not forfeit the amount.
     let (balance, _) = withdraw_request.consume();

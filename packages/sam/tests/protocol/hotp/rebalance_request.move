@@ -15,12 +15,15 @@ public struct ProtocolB has drop {}
 #[test_only]
 public struct CoinType {}
 
+#[test_only]
+public struct SamCoinType {}
+
 #[test]
 fun test_new_request() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let deploy_request = rbr::new<CoinType>(
+    let deploy_request = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::none(),
         option::some(protocol_a_type),
@@ -32,7 +35,7 @@ fun test_new_request() {
 
     destroy(deploy_request);
 
-    let withdraw_request = rbr::new<CoinType>(
+    let withdraw_request = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::some(protocol_a_type),
         option::none(),
@@ -44,7 +47,7 @@ fun test_new_request() {
 
     destroy(withdraw_request);
 
-    let mut idle_to_protocol = rbr::new<CoinType>(
+    let mut idle_to_protocol = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::none(),
         option::some(protocol_a_type),
@@ -57,7 +60,7 @@ fun test_new_request() {
     assert_eq!(deployed_balance.value(), coin_amount);
     deployed_balance.destroy_for_testing();
 
-    let mut protocol_to_idle = rbr::new<CoinType>(
+    let mut protocol_to_idle = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::some(protocol_a_type),
         option::none(),
@@ -66,9 +69,8 @@ fun test_new_request() {
     let coin_balance = balance::create_for_testing<CoinType>(coin_amount);
     protocol_to_idle.fill(coin_balance, ProtocolA {});
 
-    let (withdrawn_balance, from_witness) = protocol_to_idle.consume_idle();
+    let withdrawn_balance = protocol_to_idle.consume_idle();
     assert_eq!(withdrawn_balance.value(), coin_amount);
-    assert_eq!(from_witness, option::some(protocol_a_type));
 
     withdrawn_balance.destroy_for_testing();
 }
@@ -78,7 +80,7 @@ fun test_witness_mismatch_fill() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut rebalance_request = rbr::new<CoinType>(
+    let mut rebalance_request = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::some(protocol_a_type),
         option::none(),
@@ -88,7 +90,7 @@ fun test_witness_mismatch_fill() {
 
     rebalance_request.fill(coin_balance, ProtocolB {});
 
-    let (balance, _) = rebalance_request.consume_idle();
+    let balance = rebalance_request.consume_idle();
     balance.destroy_for_testing();
 }
 
@@ -97,7 +99,7 @@ fun test_witness_mismatch_consume() {
     let coin_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut rebalance_request = rbr::new<CoinType>(
+    let mut rebalance_request = rbr::new<CoinType, SamCoinType>(
         coin_amount,
         option::none(),
         option::some(protocol_a_type),
@@ -115,7 +117,7 @@ fun test_coin_value_mismatch() {
     let request_amount = 1000;
     let protocol_a_type = type_name::with_defining_ids<ProtocolA>();
 
-    let mut rebalance_request = rbr::new<CoinType>(
+    let mut rebalance_request = rbr::new<CoinType, SamCoinType>(
         request_amount,
         option::some(protocol_a_type),
         option::none(),
@@ -125,6 +127,6 @@ fun test_coin_value_mismatch() {
 
     rebalance_request.fill(coin_balance, ProtocolA {});
 
-    let (balance, _) = rebalance_request.consume_idle();
+    let balance = rebalance_request.consume_idle();
     balance.destroy_for_testing();
 }

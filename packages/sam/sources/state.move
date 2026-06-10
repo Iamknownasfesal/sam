@@ -92,7 +92,7 @@ public fun deposit_and_rebalance<CoinIn, SamCoin>(
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): (Coin<SamCoin>, vector<RebalanceRequest<CoinIn>>) {
+): (Coin<SamCoin>, vector<RebalanceRequest<CoinIn, SamCoin>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();
@@ -113,7 +113,7 @@ public fun withdraw<CoinIn, SamCoin>(
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
+): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn, SamCoin>>, vector<RebalanceRequest<CoinIn, SamCoin>>) {
     av.assert_pkg_version();
 
     let state = self.state_mut();
@@ -133,7 +133,7 @@ public fun rebalance<CoinIn, SamCoin>(
     av: &AllowedVersions,
     _: &AdminWitness<SAM>,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     av.assert_pkg_version();
 
     let state = self.state_mut();
@@ -150,7 +150,7 @@ public fun rebalance_optimal<CoinIn, SamCoin>(
     protocol_request: ProtocolRequest<CoinIn>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     av.assert_pkg_version();
 
     let state = self.state_mut();
@@ -307,7 +307,7 @@ public fun approve_protocol_request<CoinIn, SamCoin, Witness: drop>(
 
 public fun fill_withdraw_request<CoinIn, SamCoin, Witness: drop>(
     _: &mut SAMState<CoinIn, SamCoin>,
-    withdraw_request: &mut WithdrawRequest<CoinIn>,
+    withdraw_request: &mut WithdrawRequest<CoinIn, SamCoin>,
     coin_in: Balance<CoinIn>,
     witness: Witness,
     av: &AllowedVersions,
@@ -319,7 +319,7 @@ public fun fill_withdraw_request<CoinIn, SamCoin, Witness: drop>(
 
 public fun consume_withdraw_request<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
-    withdraw_requests: vector<WithdrawRequest<CoinIn>>,
+    withdraw_requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): Coin<CoinIn> {
@@ -338,7 +338,7 @@ public fun consume_withdraw_request<CoinIn, SamCoin>(
 
 public fun allocate_to_protocol<CoinIn, SamCoin, Witness: drop>(
     self: &mut SAMState<CoinIn, SamCoin>,
-    rebalance_request: RebalanceRequest<CoinIn>,
+    rebalance_request: RebalanceRequest<CoinIn, SamCoin>,
     witness: Witness,
     av: &AllowedVersions,
     _: &mut TxContext,
@@ -349,7 +349,7 @@ public fun allocate_to_protocol<CoinIn, SamCoin, Witness: drop>(
 
 public fun reclaim_from_protocol<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
-    rebalance_request: RebalanceRequest<CoinIn>,
+    rebalance_request: RebalanceRequest<CoinIn, SamCoin>,
     av: &AllowedVersions,
     _: &mut TxContext,
 ) {
@@ -362,7 +362,7 @@ public fun reclaim_from_protocol<CoinIn, SamCoin>(
 /// has consumed every protocol-bound request, only idle-bound reclaims remain.
 public fun reclaim_requests<CoinIn, SamCoin>(
     self: &mut SAMState<CoinIn, SamCoin>,
-    rebalance_requests: vector<RebalanceRequest<CoinIn>>,
+    rebalance_requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     av: &AllowedVersions,
     _: &mut TxContext,
 ) {
@@ -373,7 +373,7 @@ public fun reclaim_requests<CoinIn, SamCoin>(
 
 public fun fill_rebalance_request<CoinIn, SamCoin, Witness: drop>(
     _: &mut SAMState<CoinIn, SamCoin>,
-    rebalance_request: &mut RebalanceRequest<CoinIn>,
+    rebalance_request: &mut RebalanceRequest<CoinIn, SamCoin>,
     balance: Balance<CoinIn>,
     witness: Witness,
     av: &AllowedVersions,

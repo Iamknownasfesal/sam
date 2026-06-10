@@ -36,14 +36,14 @@ public fun approve_scallop<ScallopPool, CoinIn, SamCoin>(
 /// Deploy the Scallop share of the rebalance requests; return the rest untouched.
 public fun allocate_scallop<ScallopPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     scallop: &mut ScallopAdapter<ScallopPool, CoinIn, SamCoin>,
     market: &mut Market,
     sca_version: &Version,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = scallop_adapter::witness_type<SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
@@ -61,14 +61,14 @@ public fun allocate_scallop<ScallopPool, CoinIn, SamCoin>(
 /// each request whose source is Scallop (moves and reclaims). Passes the rest through.
 public fun fill_rebalance_scallop<ScallopPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     scallop: &mut ScallopAdapter<ScallopPool, CoinIn, SamCoin>,
     market: &mut Market,
     sca_version: &Version,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = scallop_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -82,14 +82,14 @@ public fun fill_rebalance_scallop<ScallopPool, CoinIn, SamCoin>(
 /// Fill the Scallop withdraw requests; leave the rest for the next protocol.
 public fun fill_scallop<ScallopPool, CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<WithdrawRequest<CoinIn>>,
+    requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     scallop: &mut ScallopAdapter<ScallopPool, CoinIn, SamCoin>,
     market: &mut Market,
     sca_version: &Version,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<CoinIn>> {
+): vector<WithdrawRequest<CoinIn, SamCoin>> {
     let w = scallop_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {

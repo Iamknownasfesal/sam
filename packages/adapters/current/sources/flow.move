@@ -28,14 +28,14 @@ use x_oracle::x_oracle::XOracle;
 /// Deploy this market's share of the rebalance requests (sink = Current); pass the rest through.
 public fun allocate_current<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     current: &mut CurrentAdapter<CoinIn, SamCoin>,
     app: &ProtocolApp,
     market: &mut Market<MainMarket>,
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = current_adapter::witness_type<SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
@@ -51,7 +51,7 @@ public fun allocate_current<CoinIn, SamCoin>(
 /// Fill this market's rebalance requests on the from-side (moves and reclaims); pass the rest through.
 public fun fill_rebalance_current<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     current: &mut CurrentAdapter<CoinIn, SamCoin>,
     app: &ProtocolApp,
     market: &mut Market<MainMarket>,
@@ -60,7 +60,7 @@ public fun fill_rebalance_current<CoinIn, SamCoin>(
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let w = current_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -74,7 +74,7 @@ public fun fill_rebalance_current<CoinIn, SamCoin>(
 /// Fill this market's user-withdraw requests; leave the rest.
 public fun fill_current<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<WithdrawRequest<CoinIn>>,
+    requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     current: &mut CurrentAdapter<CoinIn, SamCoin>,
     app: &ProtocolApp,
     market: &mut Market<MainMarket>,
@@ -83,7 +83,7 @@ public fun fill_current<CoinIn, SamCoin>(
     clock: &Clock,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<CoinIn>> {
+): vector<WithdrawRequest<CoinIn, SamCoin>> {
     let w = current_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {

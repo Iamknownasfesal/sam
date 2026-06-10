@@ -141,7 +141,7 @@ public fun approve_navi_sui<CoinIn, SamCoin>(
 /// idle-bound reclaims) untouched for the next leg / the terminal reclaim step.
 public fun allocate<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     navi: &mut NaviAdapter<CoinIn, SamCoin>,
     clock: &Clock,
     storage: &mut Storage,
@@ -150,7 +150,7 @@ public fun allocate<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
     let mut leftover = vector[];
     requests.do!(|request| {
@@ -168,7 +168,7 @@ public fun allocate<CoinIn, SamCoin>(
 /// each request whose source is NAVI (moves and reclaims). Passes the rest through.
 public fun fill_rebalance<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     navi: &mut NaviAdapter<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
@@ -178,7 +178,7 @@ public fun fill_rebalance<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -192,7 +192,7 @@ public fun fill_rebalance<CoinIn, SamCoin>(
 /// Staked-SUI variant of `fill_rebalance`: withdraws through the unstake flow.
 public fun fill_rebalance_sui<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<RebalanceRequest<CoinIn>>,
+    requests: vector<RebalanceRequest<CoinIn, SamCoin>>,
     navi: &mut NaviAdapter<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
@@ -203,7 +203,7 @@ public fun fill_rebalance_sui<CoinIn, SamCoin>(
     system_state: &mut SuiSystemState,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -218,7 +218,7 @@ public fun fill_rebalance_sui<CoinIn, SamCoin>(
 /// to be consumed by `state::consume_withdraw_request`.
 public fun fill_sui<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<WithdrawRequest<CoinIn>>,
+    requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     navi: &mut NaviAdapter<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
@@ -229,7 +229,7 @@ public fun fill_sui<CoinIn, SamCoin>(
     system_state: &mut SuiSystemState,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<CoinIn>> {
+): vector<WithdrawRequest<CoinIn, SamCoin>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {
@@ -256,7 +256,7 @@ public fun fill_sui<CoinIn, SamCoin>(
 /// Fill the NAVI withdraw requests for a non-staked vault (e.g. USDC).
 public fun fill<CoinIn, SamCoin>(
     state: &mut SAMState<CoinIn, SamCoin>,
-    requests: vector<WithdrawRequest<CoinIn>>,
+    requests: vector<WithdrawRequest<CoinIn, SamCoin>>,
     navi: &mut NaviAdapter<CoinIn, SamCoin>,
     clock: &Clock,
     oracle: &PriceOracle,
@@ -266,7 +266,7 @@ public fun fill<CoinIn, SamCoin>(
     incentive_v3: &mut Incentive,
     av: &AllowedVersions,
     ctx: &mut TxContext,
-): vector<WithdrawRequest<CoinIn>> {
+): vector<WithdrawRequest<CoinIn, SamCoin>> {
     let navi_w = navi_adapter::witness_type<SamCoin>();
     let mut requests = requests;
     requests.do_mut!(|request| {

@@ -7,7 +7,7 @@ import { type Transaction, type TransactionArgument } from '@mysten/sui/transact
 import * as balance from './deps/sui/balance.js';
 import * as type_name from './deps/std/type_name.js';
 const $moduleName = '@local-pkg/sam::wdr';
-export const WithdrawRequest = new MoveStruct({ name: `${$moduleName}::WithdrawRequest<phantom CoinIn>`, fields: {
+export const WithdrawRequest = new MoveStruct({ name: `${$moduleName}::WithdrawRequest<phantom CoinIn, phantom SamCoin>`, fields: {
         coin_amount: bcs.u64(),
         balance: balance.Balance,
         witness: type_name.TypeName

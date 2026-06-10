@@ -7,7 +7,10 @@ use sam::sam_errors as errors;
 use std::type_name::{Self, TypeName};
 use sui::balance::{Self, Balance};
 
-public struct RebalanceRequest<phantom CoinIn> {
+/// `SamCoin` binds the request to its issuing vault at the type level: a `(CoinIn, SamCoin)` pair
+/// identifies exactly one vault (the share coin's treasury is unique), so a request filled against one
+/// vault's position can never be settled against another vault sharing the same `CoinIn`.
+public struct RebalanceRequest<phantom CoinIn, phantom SamCoin> {
     amount: u64,
     from_witness: Option<TypeName>,
     from_balance: Balance<CoinIn>,
@@ -16,11 +19,11 @@ public struct RebalanceRequest<phantom CoinIn> {
 
 // === Package Functions ===
 
-public(package) fun new<CoinIn>(
+public(package) fun new<CoinIn, SamCoin>(
     amount: u64,
     from_witness: Option<TypeName>,
     to_witness: Option<TypeName>,
-): RebalanceRequest<CoinIn> {
+): RebalanceRequest<CoinIn, SamCoin> {
     RebalanceRequest {
         amount,
         from_witness,
@@ -29,8 +32,8 @@ public(package) fun new<CoinIn>(
     }
 }
 
-public(package) fun fill<CoinIn, Witness: drop>(
-    request: &mut RebalanceRequest<CoinIn>,
+public(package) fun fill<CoinIn, SamCoin, Witness: drop>(
+    request: &mut RebalanceRequest<CoinIn, SamCoin>,
     from_balance: Balance<CoinIn>,
     _: Witness,
 ) {
@@ -51,8 +54,8 @@ public(package) fun fill<CoinIn, Witness: drop>(
     request.from_balance.join(from_balance);
 }
 
-public(package) fun fill_idle<CoinIn>(
-    request: &mut RebalanceRequest<CoinIn>,
+public(package) fun fill_idle<CoinIn, SamCoin>(
+    request: &mut RebalanceRequest<CoinIn, SamCoin>,
     from_balance: Balance<CoinIn>,
 ) {
     assert!(
@@ -65,8 +68,8 @@ public(package) fun fill_idle<CoinIn>(
     request.from_balance.join(from_balance);
 }
 
-public(package) fun consume<CoinIn, Witness: drop>(
-    request: RebalanceRequest<CoinIn>,
+public(package) fun consume<CoinIn, SamCoin, Witness: drop>(
+    request: RebalanceRequest<CoinIn, SamCoin>,
     _: Witness,
 ): Balance<CoinIn> {
     let RebalanceRequest { from_balance, mut to_witness, .. } = request;
@@ -79,28 +82,30 @@ public(package) fun consume<CoinIn, Witness: drop>(
     from_balance
 }
 
-/// Returns the source witness alongside the balance so the consumer can verify the request was issued
-/// against its own registry (requests are typed only by `CoinIn`, not by vault).
-public(package) fun consume_idle<CoinIn>(
-    request: RebalanceRequest<CoinIn>,
-): (Balance<CoinIn>, Option<TypeName>) {
-    let RebalanceRequest { from_balance, from_witness, to_witness, .. } = request;
+public(package) fun consume_idle<CoinIn, SamCoin>(
+    request: RebalanceRequest<CoinIn, SamCoin>,
+): Balance<CoinIn> {
+    let RebalanceRequest { from_balance, to_witness, .. } = request;
 
     assert!(to_witness.is_none(), errors::rebalance_witness_mismatch!());
 
-    (from_balance, from_witness)
+    from_balance
 }
 
 // === Public View Functions ===
 
-public fun from_witness<CoinIn>(request: &RebalanceRequest<CoinIn>): Option<TypeName> {
+public fun from_witness<CoinIn, SamCoin>(
+    request: &RebalanceRequest<CoinIn, SamCoin>,
+): Option<TypeName> {
     request.from_witness
 }
 
-public fun to_witness<CoinIn>(request: &RebalanceRequest<CoinIn>): Option<TypeName> {
+public fun to_witness<CoinIn, SamCoin>(
+    request: &RebalanceRequest<CoinIn, SamCoin>,
+): Option<TypeName> {
     request.to_witness
 }
 
-public fun amount<CoinIn>(request: &RebalanceRequest<CoinIn>): u64 {
+public fun amount<CoinIn, SamCoin>(request: &RebalanceRequest<CoinIn, SamCoin>): u64 {
     request.amount
 }

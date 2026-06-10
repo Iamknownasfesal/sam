@@ -7,7 +7,7 @@ import { type Transaction, type TransactionArgument } from '@mysten/sui/transact
 import * as type_name from './deps/std/type_name.js';
 import * as balance from './deps/sui/balance.js';
 const $moduleName = '@local-pkg/sam::rbr';
-export const RebalanceRequest = new MoveStruct({ name: `${$moduleName}::RebalanceRequest<phantom CoinIn>`, fields: {
+export const RebalanceRequest = new MoveStruct({ name: `${$moduleName}::RebalanceRequest<phantom CoinIn, phantom SamCoin>`, fields: {
         amount: bcs.u64(),
         from_witness: bcs.option(type_name.TypeName),
         from_balance: balance.Balance,

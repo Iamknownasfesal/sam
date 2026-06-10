@@ -166,7 +166,11 @@ public(package) fun withdraw<CoinIn, SamCoin>(
     sam_coin: Coin<SamCoin>,
     liquidity: vector<ProtocolLiquidity>,
     ctx: &TxContext,
-): (Balance<CoinIn>, vector<WithdrawRequest<CoinIn>>, vector<RebalanceRequest<CoinIn>>) {
+): (
+    Balance<CoinIn>,
+    vector<WithdrawRequest<CoinIn, SamCoin>>,
+    vector<RebalanceRequest<CoinIn, SamCoin>>,
+) {
     assert!(!state.paused, errors::protocol_paused!());
     assert!(sam_coin.value() > 0, errors::zero_coin_value!());
 
@@ -310,7 +314,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         let amt = *amounts.borrow(i);
         if (amt > 0) {
             let witness = liquidity.borrow(i).witness_type_name();
-            requests.push_back(wdr::new(amt, witness));
+            requests.push_back(wdr::new<CoinIn, SamCoin>(amt, witness));
             ev_protocols.push_back(witness);
             ev_amounts.push_back(amt);
         };
@@ -328,7 +332,7 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         let take = min_u64(leftover, buffer - topped);
         if (take >= MIN_DEPLOY) {
             reclaims.push_back(
-                rbr::new<CoinIn>(
+                rbr::new<CoinIn, SamCoin>(
                     take,
                     option::some(liquidity.borrow(i).witness_type_name()),
                     option::none(),
@@ -358,7 +362,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
     to_protocols: vector<Option<TypeName>>,
     amounts: vector<u64>,
     ctx: &TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     assert!(!state.paused, errors::protocol_paused!());
 
     let n = from_protocols.length();
@@ -398,7 +402,7 @@ public(package) fun rebalance<CoinIn, SamCoin>(
             );
         };
 
-        let mut request = rbr::new<CoinIn>(amount, from_protocol, to_protocol);
+        let mut request = rbr::new<CoinIn, SamCoin>(amount, from_protocol, to_protocol);
 
         if (from_protocol.is_none()) {
             state.deployed_liquidity =
@@ -443,7 +447,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
     liquidity: &vector<ProtocolLiquidity>,
     ctx: &TxContext,
-): vector<RebalanceRequest<CoinIn>> {
+): vector<RebalanceRequest<CoinIn, SamCoin>> {
     assert!(!state.paused, errors::protocol_paused!());
 
     let mut requests = vector[];
@@ -525,7 +529,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
             if (from_idle >= MIN_DEPLOY) {
                 state.deployed_liquidity =
                     state.deployed_liquidity.add(fixed18::u64_to_fixed18(from_idle, decimals));
-                let mut req = rbr::new<CoinIn>(from_idle, option::none(), option::some(sink));
+                let mut req = rbr::new<CoinIn, SamCoin>(from_idle, option::none(), option::some(sink));
                 req.fill_idle(state.balance.split(from_idle));
                 requests.push_back(req);
                 ev_from.push_back(option::none());
@@ -542,7 +546,9 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
                 if (src != s && sup >= MIN_DEPLOY) {
                     let move_amt = min_u64(demand, sup);
                     let source = liquidity.borrow(src).witness_type_name();
-                    requests.push_back(rbr::new<CoinIn>(move_amt, option::some(source), option::some(sink)));
+                    requests.push_back(
+                        rbr::new<CoinIn, SamCoin>(move_amt, option::some(source), option::some(sink)),
+                    );
                     ev_from.push_back(option::some(source));
                     ev_to.push_back(option::some(sink));
                     ev_amounts.push_back(move_amt);
@@ -564,7 +570,9 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         if (sup >= MIN_DEPLOY) {
             let amount = min_u64(idle_demand, sup);
             let source = liquidity.borrow(src).witness_type_name();
-            requests.push_back(rbr::new<CoinIn>(amount, option::some(source), option::none()));
+            requests.push_back(
+                rbr::new<CoinIn, SamCoin>(amount, option::some(source), option::none()),
+            );
             ev_from.push_back(option::some(source));
             ev_to.push_back(option::none());
             ev_amounts.push_back(amount);
@@ -585,7 +593,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
 
 public(package) fun allocate_to_protocol<CoinIn, SamCoin, ToWitness: drop>(
     state: &SamStateV1<CoinIn, SamCoin>,
-    request: RebalanceRequest<CoinIn>,
+    request: RebalanceRequest<CoinIn, SamCoin>,
     to_witness: ToWitness,
 ): Balance<CoinIn> {
     assert!(!state.paused, errors::protocol_paused!());
@@ -595,23 +603,13 @@ public(package) fun allocate_to_protocol<CoinIn, SamCoin, ToWitness: drop>(
 
 public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
-    request: RebalanceRequest<CoinIn>,
+    request: RebalanceRequest<CoinIn, SamCoin>,
 ) {
     assert!(!state.paused, errors::protocol_paused!());
 
     // Settle the counters against the amount actually reclaimed (zero for an unfilled request), keeping
     // them tied to real fund movement rather than the requested amount.
-    let (reclaimed, from_witness) = request.consume_idle();
-    // Requests are typed only by `CoinIn`, so a reclaim filled against another vault's position (same
-    // coin, different SamCoin) could otherwise be settled here, injecting foreign funds and corrupting
-    // both vaults' liquidity counters. The source witness embeds the SamCoin, so registry membership
-    // binds the request to this vault.
-    if (from_witness.is_some()) {
-        assert!(
-            state.registry.contains_type_name(*from_witness.borrow()),
-            errors::request_vault_mismatch!(),
-        );
-    };
+    let reclaimed = request.consume_idle();
     state.deployed_liquidity =
         state.deployed_liquidity.sub(fixed18::u64_to_fixed18(reclaimed.value(), state.decimals));
     state.balance.join(reclaimed);
@@ -712,15 +710,12 @@ public(package) fun accrue_incentive<CoinIn, SamCoin>(
 
 public(package) fun consume_withdraw<CoinIn, SamCoin>(
     state: &mut SamStateV1<CoinIn, SamCoin>,
-    request: WithdrawRequest<CoinIn>,
+    request: WithdrawRequest<CoinIn, SamCoin>,
     ctx: &TxContext,
 ): Balance<CoinIn> {
     assert!(!state.paused, errors::protocol_paused!());
 
     let (mut coin_in, witness) = request.consume();
-    // Same vault binding as `reclaim_from_protocol`: a withdraw request issued and filled by another
-    // vault on the same `CoinIn` must not settle against this state's counters.
-    assert!(state.registry.contains_type_name(witness), errors::request_vault_mismatch!());
     let gross = coin_in.value();
 
     // Settle deployed_liquidity against the gross amount the protocol actually returned (before fee),
