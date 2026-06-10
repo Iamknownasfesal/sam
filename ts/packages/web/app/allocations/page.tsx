@@ -207,30 +207,55 @@ function HeroStat({ label, value, accent }: { label: string; value: string; acce
 }
 
 function PositionRow({ p, share }: { p: Position; share: number }) {
+  const apy = p.apr > 0 ? fmtPct(p.apr) : '—';
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-[1.8fr_0.9fr_1fr_0.7fr_0.8fr_1fr] gap-x-3 gap-y-1 px-5 py-3.5 items-center bg-[var(--color-surface)] border-b border-[var(--color-border)] last:border-0">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <ProtocolIcon name={p.kind} className="h-6 w-6 shrink-0" />
-        <span className="truncate text-sm font-medium">{p.label}</span>
-        <span className="sm:hidden shrink-0 text-xs text-[var(--color-faint)]">· {p.vault.symbol}</span>
+    <div className="bg-[var(--color-surface)] border-b border-[var(--color-border)] last:border-0">
+      {/* mobile: list item with the pool + vault on the left, value + yield on the right */}
+      <div className="flex sm:hidden items-center gap-3 px-5 py-3.5">
+        <ProtocolIcon name={p.kind} className="h-8 w-8 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{p.label}</div>
+          <div className="mt-1 flex items-center gap-1.5">
+            <TokenIcon symbol={p.vault.symbol} className="h-3.5 w-3.5" />
+            <span className="text-xs text-[var(--color-muted)]">{p.vault.symbol}</span>
+            {p.rewards.map((r) => (
+              <TokenIcon key={r} symbol={r} className="h-3.5 w-3.5" />
+            ))}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="text-sm font-medium tabular-nums">{fmtUsd(p.usd)}</div>
+          <div className="mt-1 text-xs tabular-nums">
+            <span className="text-[var(--color-accent)]">{apy}</span>
+            <span className="text-[var(--color-faint)]"> · {fmtPct(share, 1)}</span>
+          </div>
+        </div>
       </div>
-      <div className="hidden sm:flex items-center gap-1.5">
-        <TokenIcon symbol={p.vault.symbol} className="h-4 w-4" />
-        <span className="text-xs text-[var(--color-muted)]">{p.vault.symbol}</span>
-      </div>
-      <div className="text-right text-sm tabular-nums">{fmtUsd(p.usd)}</div>
-      <div className="hidden sm:block text-right text-xs text-[var(--color-muted)] tabular-nums">{fmtPct(share, 1)}</div>
-      <div className="text-right text-sm text-[var(--color-accent)] tabular-nums">{p.apr > 0 ? fmtPct(p.apr) : '—'}</div>
-      <div className="hidden sm:flex justify-end gap-1">
-        {p.rewards.length === 0 ? (
-          <span className="text-xs text-[var(--color-faint)]">—</span>
-        ) : (
-          p.rewards.map((r) => (
-            <span key={r} title={`${r} rewards harvested here`}>
-              <TokenIcon symbol={r} className="h-4 w-4" />
-            </span>
-          ))
-        )}
+
+      {/* desktop: full table grid */}
+      <div className="hidden sm:grid grid-cols-[1.8fr_0.9fr_1fr_0.7fr_0.8fr_1fr] gap-3 px-5 py-3.5 items-center">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ProtocolIcon name={p.kind} className="h-6 w-6 shrink-0" />
+          <span className="truncate text-sm font-medium">{p.label}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <TokenIcon symbol={p.vault.symbol} className="h-4 w-4" />
+          <span className="text-xs text-[var(--color-muted)]">{p.vault.symbol}</span>
+        </div>
+        <div className="text-right text-sm tabular-nums">{fmtUsd(p.usd)}</div>
+        <div className="text-right text-xs text-[var(--color-muted)] tabular-nums">{fmtPct(share, 1)}</div>
+        <div className="text-right text-sm text-[var(--color-accent)] tabular-nums">{apy}</div>
+        <div className="flex justify-end gap-1">
+          {p.rewards.length === 0 ? (
+            <span className="text-xs text-[var(--color-faint)]">—</span>
+          ) : (
+            p.rewards.map((r) => (
+              <span key={r} title={`${r} rewards harvested here`}>
+                <TokenIcon symbol={r} className="h-4 w-4" />
+              </span>
+            ))
+          )}
+        </div>
       </div>
     </div>
   );
