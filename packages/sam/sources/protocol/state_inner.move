@@ -261,8 +261,6 @@ public(package) fun withdraw<CoinIn, SamCoin>(
         let available = protocol_liquidity.available_liquidity();
         avail_u64.push_back(available.to_u64_up(decimals));
 
-        let liquidity_ratio = available.div_up(total_available_liquidity);
-
         let apr = {
             let apr = protocol_liquidity.apr();
 
@@ -273,21 +271,24 @@ public(package) fun withdraw<CoinIn, SamCoin>(
             }
         };
 
-        let apr_weight = fixed18::one().div_up(apr);
-        let combined_weight = liquidity_ratio.mul_up(apr_weight);
+        // Weight = available / apr (drain liquid, low-yield positions first). The normalization by the
+        // liquidity total cancels in `share` below, so dividing by it here would only cost gas.
+        let combined_weight = available.div_up(apr);
         total_weight = total_weight.add(combined_weight);
         weights.push_back(combined_weight);
     });
 
     let mut amounts = vector[];
 
-    // Pass 1: assign each protocol its APR/liquidity-weighted share, capped by what it can actually
-    // give (its available liquidity) and by the running remainder so we never over-withdraw.
+    // Pass 1: assign each protocol its APR/liquidity-weighted share of the full protocol-sourced
+    // amount, capped by what it can actually give (its available liquidity) and by the running
+    // remainder so we never over-withdraw.
+    let need = fixed18::u64_to_fixed18(remaining, decimals);
     let mut i = 0;
     while (i < n) {
         let share = (*weights.borrow(i)).div_up(total_weight);
         let available = *avail_u64.borrow(i);
-        let want = share.mul_up(fixed18::u64_to_fixed18(remaining, decimals)).to_u64_up(decimals);
+        let want = share.mul_up(need).to_u64_up(decimals);
         let take = min_u64(min_u64(want, available), remaining);
         amounts.push_back(take);
         remaining = remaining - take;
@@ -627,6 +628,12 @@ fun fold_earnings<CoinIn, SamCoin>(
     fee: u64,
 ) {
     let value = earnings.value();
+    // Nothing earned this cycle (the common case for every deposit/withdraw between harvests): skip the
+    // accounting and the event.
+    if (value == 0 && fee == 0) {
+        earnings.destroy_zero();
+        return
+    };
     if (state.exchange_rate.sam() == 0) {
         state.fees.add_protocol(earnings);
         events::earnings<CoinIn>(fee + value, 0);
@@ -707,13 +714,14 @@ public(package) fun consume_withdraw<CoinIn, SamCoin>(
     assert!(!state.paused, errors::protocol_paused!());
 
     let (mut coin_in, witness) = request.consume();
+    let gross = coin_in.value();
 
     // Settle deployed_liquidity against the gross amount the protocol actually returned (before fee),
     // tying the counter to real movement rather than the requested amount.
     state.deployed_liquidity =
-        state.deployed_liquidity.sub(fixed18::u64_to_fixed18(coin_in.value(), state.decimals));
+        state.deployed_liquidity.sub(fixed18::u64_to_fixed18(gross, state.decimals));
 
-    let fee = state.fee_config.withdraw().calc_up(coin_in.value());
+    let fee = state.fee_config.withdraw().calc_up(gross);
     if (fee > 0) {
         state.fees.add_withdraw(coin_in.split(fee));
     };
@@ -723,7 +731,7 @@ public(package) fun consume_withdraw<CoinIn, SamCoin>(
         coin_in.value(),
         ctx.sender(),
         witness,
-        coin_in.value(),
+        gross,
     );
 
     coin_in

@@ -65,3 +65,28 @@ fun test_amount_mismatch() {
 
     destroy(withdraw_request);
 }
+
+#[test]
+fun test_consume_within_dust_tolerance() {
+    let mut withdraw_request = wdr::new<CoinType>(1000, type_name::with_defining_ids<ProtocolA>());
+
+    // Shortfall of 100 is exactly the absolute tolerance (1000 / 100_000 + 100).
+    withdraw_request.fill(balance::create_for_testing<CoinType>(900), ProtocolA {});
+
+    let (balance, witness) = withdraw_request.consume();
+
+    assert_eq!(balance.value(), 900);
+    assert_eq!(witness, type_name::with_defining_ids<ProtocolA>());
+
+    destroy(balance);
+}
+
+#[test, expected_failure(abort_code = errors::EWithdrawAmountMismatch, location = sam::wdr)]
+fun test_consume_unfilled_aborts() {
+    let withdraw_request = wdr::new<CoinType>(1000, type_name::with_defining_ids<ProtocolA>());
+
+    // Consuming without running the adapter fill must abort, not forfeit the amount.
+    let (balance, _) = withdraw_request.consume();
+
+    destroy(balance);
+}

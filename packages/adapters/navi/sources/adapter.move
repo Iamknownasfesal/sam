@@ -186,8 +186,7 @@ public fun inject_reward<CoinIn, SamCoin, RewardCoin>(
     reward: Coin<RewardCoin>,
     _: &AdminWitness<SAM>,
 ) {
-    let buffered = buffer_join_take<RewardCoin>(&mut self.id, reward.into_balance());
-    buffer_put<RewardCoin>(&mut self.id, buffered);
+    buffer_add<RewardCoin>(&mut self.id, reward.into_balance());
 }
 
 public fun allocate_to_protocol<CoinIn, SamCoin>(
@@ -655,29 +654,27 @@ fun swap_rewards_route<CoinIn, SamCoin, RewardCoin, Mid>(
 
     let claimed = self.claim_rewards<CoinIn, SamCoin, RewardCoin>(clock, storage, incentive_v3, reward_fund);
     let min_swap = self.min_reward_redeem;
-    // Accumulate the newly claimed reward into the per-coin buffer and swap the WHOLE buffer once it
-    // crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts), so it stays
-    // buffered to compound into the next harvest rather than being lost.
-    let mut reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
-    if (reward.value() < min_swap) {
-        buffer_put<RewardCoin>(&mut self.id, reward);
+    // Accumulate the newly claimed reward into the per-coin buffer (joined in place) and swap the WHOLE
+    // buffer once it crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts),
+    // so it stays buffered to compound into the next harvest rather than being lost.
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_swap) {
         return balance::zero<CoinIn>()
     };
+    let mut reward = buffer_take<RewardCoin>(&mut self.id);
 
     // hop 1: RewardCoin -> Mid; any RewardCoin not consumed stays in its buffer.
     let mid = swap_a_to_b<RewardCoin, Mid>(global_config, reward_pool, &mut reward, clock);
-    buffer_put<RewardCoin>(&mut self.id, reward);
+    buffer_add<RewardCoin>(&mut self.id, reward);
 
     // Accumulate the Mid leg the same way; swap to CoinIn only once it crosses the floor.
-    let mut mid_total = buffer_join_take<Mid>(&mut self.id, mid);
-    if (mid_total.value() < min_swap) {
-        buffer_put<Mid>(&mut self.id, mid_total);
+    if (buffer_add<Mid>(&mut self.id, mid) < min_swap) {
         return balance::zero<CoinIn>()
     };
+    let mut mid_total = buffer_take<Mid>(&mut self.id);
 
     // hop 2: Mid -> CoinIn; any Mid not consumed stays in its buffer.
     let coin_in = swap_b_to_a<CoinIn, Mid>(global_config, mid_pool, &mut mid_total, clock);
-    buffer_put<Mid>(&mut self.id, mid_total);
+    buffer_add<Mid>(&mut self.id, mid_total);
 
     coin_in
 }
@@ -765,25 +762,32 @@ fun swap_b_to_a<A, B>(
     recv_a
 }
 
-/// Remove the accumulated buffer for `T` (zero if none) and join `incoming` into it.
-fun buffer_join_take<T>(id: &mut UID, incoming: Balance<T>): Balance<T> {
+/// Join `incoming` into the accumulated buffer for `T` in place (creating the field only when there is
+/// something to hold) and return the buffered total.
+fun buffer_add<T>(id: &mut UID, incoming: Balance<T>): u64 {
     let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
-    let mut buf = if (df::exists(id, key)) {
+    if (df::exists(id, key)) {
+        let buf = df::borrow_mut<RewardBufferKey, Balance<T>>(id, key);
+        buf.join(incoming);
+        buf.value()
+    } else if (incoming.value() == 0) {
+        incoming.destroy_zero();
+        0
+    } else {
+        let total = incoming.value();
+        df::add(id, key, incoming);
+        total
+    }
+}
+
+/// Remove and return the whole accumulated buffer for `T` (zero if none).
+fun buffer_take<T>(id: &mut UID): Balance<T> {
+    let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
+    if (df::exists(id, key)) {
         df::remove<RewardBufferKey, Balance<T>>(id, key)
     } else {
         balance::zero<T>()
-    };
-    buf.join(incoming);
-    buf
-}
-
-/// Store the buffer back (dropping it if empty).
-fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
-    if (bal.value() == 0) {
-        bal.destroy_zero();
-        return
-    };
-    df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
+    }
 }
 
 /// Cap `redeemed` to exactly `amount` for the request fill. NAVI's amount-denominated withdraw should

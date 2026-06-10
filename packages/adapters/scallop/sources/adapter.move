@@ -130,6 +130,12 @@ fun redeem_exact<Pool, CoinIn, SamCoin>(
     // full drain, which would abort the split. The dust shortfall stays as protocol yield.
     let amount_to_redeem = if (amount_to_redeem > self.balance.value()) self.balance.value() else amount_to_redeem;
 
+    // A request below one MarketCoin's value floors to zero; Scallop's redeem aborts on a zero redeem
+    // amount, so deliver nothing and let the under-fill be absorbed instead.
+    if (amount_to_redeem == 0) {
+        return balance::zero<CoinIn>()
+    };
+
     let mut redeemed_balance = redeem::redeem(
         sca_version,
         market,

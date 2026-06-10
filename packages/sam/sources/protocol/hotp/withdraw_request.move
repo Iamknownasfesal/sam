@@ -51,13 +51,20 @@ public(package) fun fill<CoinIn, WithdrawRequestWitness: drop>(
     request.balance.join(coin_in);
 }
 
-/// Settling under-filled is deliberate: adapters clamp redemptions to their real held position, so a
-/// rounding/dust shortfall (a few base units) must not abort the whole withdrawal. The share burn already
-/// debited the full requested amount, so any shortfall is absorbed by the withdrawer, not the vault.
+/// Settling under-filled within a dust tolerance is deliberate: adapters clamp redemptions to their real
+/// held position, so a rounding/dust shortfall (up to ~0.001% + 100 base units, the same envelope as the
+/// withdraw-side liquidity clamp) must not abort the whole withdrawal. The share burn already debited the
+/// full requested amount, so the shortfall is absorbed by the withdrawer, not the vault. Beyond the
+/// tolerance the consume aborts: a request cannot be settled without running its adapter fill, which
+/// would otherwise forfeit the unfilled amount as principal no accounting path can reach.
 public(package) fun consume<CoinIn>(request: WithdrawRequest<CoinIn>): (Balance<CoinIn>, TypeName) {
     let WithdrawRequest { coin_amount, balance, witness } = request;
 
-    assert!(balance.value() <= coin_amount, errors::withdraw_amount_mismatch!());
+    // `fill` bounds the balance at `coin_amount`, so the subtraction cannot underflow.
+    assert!(
+        coin_amount - balance.value() <= coin_amount / 100_000 + 100,
+        errors::withdraw_amount_mismatch!(),
+    );
 
     (balance, witness)
 }

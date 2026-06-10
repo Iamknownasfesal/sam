@@ -477,29 +477,27 @@ fun swap_rewards_route<Pool, CoinIn, SamCoin, RewardCoin, Mid>(
 
     let claimed = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
     let min_swap = self.min_reward_redeem;
-    // Accumulate the newly claimed reward into the per-coin buffer and swap the WHOLE buffer once it
-    // crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts), so it stays
-    // buffered to compound into the next harvest rather than being lost.
-    let mut reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
-    if (reward.value() < min_swap) {
-        buffer_put<RewardCoin>(&mut self.id, reward);
+    // Accumulate the newly claimed reward into the per-coin buffer (joined in place) and swap the WHOLE
+    // buffer once it crosses the floor. Below it a 2-hop swap rounds its output to zero (Cetus aborts),
+    // so it stays buffered to compound into the next harvest rather than being lost.
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_swap) {
         return balance::zero<CoinIn>()
     };
+    let mut reward = buffer_take<RewardCoin>(&mut self.id);
 
     // hop 1: RewardCoin -> Mid; any RewardCoin not consumed stays in its buffer.
     let mid = swap_a_to_b<RewardCoin, Mid>(global_config, reward_pool, &mut reward, clock);
-    buffer_put<RewardCoin>(&mut self.id, reward);
+    buffer_add<RewardCoin>(&mut self.id, reward);
 
     // Accumulate the Mid leg the same way; swap to CoinIn only once it crosses the floor.
-    let mut mid_total = buffer_join_take<Mid>(&mut self.id, mid);
-    if (mid_total.value() < min_swap) {
-        buffer_put<Mid>(&mut self.id, mid_total);
+    if (buffer_add<Mid>(&mut self.id, mid) < min_swap) {
         return balance::zero<CoinIn>()
     };
+    let mut mid_total = buffer_take<Mid>(&mut self.id);
 
     // hop 2: Mid -> CoinIn; any Mid not consumed stays in its buffer.
     let coin_in = swap_b_to_a<CoinIn, Mid>(global_config, mid_pool, &mut mid_total, clock);
-    buffer_put<Mid>(&mut self.id, mid_total);
+    buffer_add<Mid>(&mut self.id, mid_total);
 
     coin_in
 }
@@ -548,13 +546,12 @@ fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
 
     let claimed = self.claim_rewards<Pool, CoinIn, SamCoin, RewardCoin>(lending_market, clock, ctx);
     let min_redeem = self.min_reward_redeem;
-    let reward = buffer_join_take<RewardCoin>(&mut self.id, claimed);
 
     // Below the floor, keep accumulating in the protocol (do not pay out to the keeper).
-    if (reward.value() < min_redeem) {
-        buffer_put<RewardCoin>(&mut self.id, reward);
+    if (buffer_add<RewardCoin>(&mut self.id, claimed) < min_redeem) {
         return balance::zero<CoinIn>()
     };
+    let reward = buffer_take<RewardCoin>(&mut self.id);
 
     // hop 1: redeem the LST back to SUI (1:1 unstake; works for any amount).
     let mut sui = liquid_staking::redeem<RewardCoin>(lst_info, reward.into_coin(ctx), system_state, ctx)
@@ -562,31 +559,37 @@ fun redeem_rewards_route<Pool, CoinIn, SamCoin, RewardCoin: drop>(
 
     // hop 2: SUI -> CoinIn on the CoinIn/SUI pool; any SUI left over from the exact-in swap is buffered.
     let coin_in = swap_b_to_a<CoinIn, SUI>(global_config, mid_pool, &mut sui, clock);
-    let merged_sui = buffer_join_take<SUI>(&mut self.id, sui);
-    buffer_put<SUI>(&mut self.id, merged_sui);
+    buffer_add<SUI>(&mut self.id, sui);
 
     coin_in
 }
 
-/// Remove the accumulated buffer for `T` (zero if none) and join `incoming` into it.
-fun buffer_join_take<T>(id: &mut UID, incoming: Balance<T>): Balance<T> {
+/// Join `incoming` into the accumulated buffer for `T` in place (creating the field only when there is
+/// something to hold) and return the buffered total.
+fun buffer_add<T>(id: &mut UID, incoming: Balance<T>): u64 {
     let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
-    let mut buf = if (df::exists(id, key)) {
+    if (df::exists(id, key)) {
+        let buf = df::borrow_mut<RewardBufferKey, Balance<T>>(id, key);
+        buf.join(incoming);
+        buf.value()
+    } else if (incoming.value() == 0) {
+        incoming.destroy_zero();
+        0
+    } else {
+        let total = incoming.value();
+        df::add(id, key, incoming);
+        total
+    }
+}
+
+/// Remove and return the whole accumulated buffer for `T` (zero if none).
+fun buffer_take<T>(id: &mut UID): Balance<T> {
+    let key = RewardBufferKey { coin: type_name::with_defining_ids<T>() };
+    if (df::exists(id, key)) {
         df::remove<RewardBufferKey, Balance<T>>(id, key)
     } else {
         balance::zero<T>()
-    };
-    buf.join(incoming);
-    buf
-}
-
-/// Store the buffer back (dropping it if empty).
-fun buffer_put<T>(id: &mut UID, bal: Balance<T>) {
-    if (bal.value() == 0) {
-        bal.destroy_zero();
-        return
-    };
-    df::add(id, RewardBufferKey { coin: type_name::with_defining_ids<T>() }, bal);
+    }
 }
 
 /// Admin: set the minimum accumulated reward required before redeeming + swapping (LST route).
@@ -606,8 +609,7 @@ public fun inject_reward<Pool, CoinIn, SamCoin, RewardCoin>(
     reward: Coin<RewardCoin>,
     _: &AdminWitness<SAM>,
 ) {
-    let buffered = buffer_join_take<RewardCoin>(&mut self.id, reward.into_balance());
-    buffer_put<RewardCoin>(&mut self.id, buffered);
+    buffer_add<RewardCoin>(&mut self.id, reward.into_balance());
 }
 
 /// The configured minimum reward buffer required before redeeming + swapping.
@@ -803,7 +805,7 @@ fun restake_excess<Pool, SamCoin>(
     let mint_amount = decimal::from(excess_value).div(ctoken_ratio).floor();
 
     if (mint_amount == 0) {
-        buffer_put<SUI>(&mut self.id, excess);
+        buffer_add<SUI>(&mut self.id, excess);
         return redeemed
     };
 
@@ -999,6 +1001,12 @@ fun withdraw_sui_amount<Pool, CoinIn, SamCoin>(
         .obligation(self.obligation_owner_cap.obligation_id())
         .deposited_ctoken_amount<Pool, CoinIn>();
     let c_token_amount = if (c_token_amount > deposited) deposited else c_token_amount;
+
+    // A request below one cToken's value floors to zero; Suilend's `withdraw_ctokens` aborts on zero, so
+    // deliver nothing and let the under-fill be absorbed, mirroring the staked path.
+    if (c_token_amount == 0) {
+        return balance::zero<CoinIn>()
+    };
 
     withdraw_inner(
         self,

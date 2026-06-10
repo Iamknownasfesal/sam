@@ -1123,6 +1123,102 @@ fun test_withdraw_redistributes_shortfall_across_protocols() {
 }
 
 #[test]
+// Regression: a partial withdrawal must give each protocol its weighted share of the FULL
+// protocol-sourced amount. The old pass computed each share against the shrinking remainder, so with
+// equal weights the first protocol was asked for 300M and the second only 100M instead of 200M each.
+fun test_partial_withdraw_splits_by_weight() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let mut sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        // Deploy 400M into each protocol, leaving 200M idle.
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let mut requests = state.rebalance(
+            from_protocols,
+            to_protocols,
+            vector[400_000_000, 400_000_000],
+            scenario.ctx(),
+        );
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+        protocol_a_adapter.available = fixed18::u64_to_fixed18(400_000_000, 9);
+        protocol_b_adapter.available = fixed18::u64_to_fixed18(400_000_000, 9);
+        requests.destroy_empty();
+
+        // Equal liquidity and equal APR (10%) -> equal weights.
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::u64_to_fixed18(100_000_000, 9),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::u64_to_fixed18(100_000_000, 9),
+            balance::zero(),
+        );
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        // Withdraw 600M: 200M from idle, 400M from the protocols, split 200M/200M by weight.
+        let (mut coin, mut requests, mut reclaims) = state.withdraw(
+            sam_coin.split(600_000_000, scenario.ctx()),
+            liquidity,
+            scenario.ctx(),
+        );
+
+        assert_eq!(coin.value(), 200_000_000);
+        assert_eq!(requests.length(), 2);
+
+        let mut request_b = requests.pop_back();
+        assert_eq!(request_b.get_coin_amount(), 200_000_000);
+        request_b.fill(protocol_b_adapter.balance.split(200_000_000), ProtocolB {});
+
+        let mut request_a = requests.pop_back();
+        assert_eq!(request_a.get_coin_amount(), 200_000_000);
+        request_a.fill(protocol_a_adapter.balance.split(200_000_000), ProtocolA {});
+
+        coin.join(state.consume_withdraw(request_b, scenario.ctx()));
+        coin.join(state.consume_withdraw(request_a, scenario.ctx()));
+        assert_eq!(coin.value(), 600_000_000);
+        requests.destroy_empty();
+
+        // Idle was drained, so a reclaim refills the 5% buffer (20M of the 400M post-withdraw total).
+        assert_eq!(reclaims.length(), 1);
+        let mut reclaim = reclaims.pop_back();
+        assert_eq!(reclaim.amount(), 20_000_000);
+        assert_eq!(*reclaim.from_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
+        reclaim.fill(protocol_a_adapter.balance.split(20_000_000), ProtocolA {});
+        state.reclaim_from_protocol(reclaim);
+        reclaims.destroy_empty();
+
+        assert_eq!(state.balance(), 20_000_000);
+        assert_eq!(state.total_coin_in(), 400_000_000);
+
+        coin.destroy_for_testing();
+        sam_coin.burn_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
 fun test_rebalance_withdraw_rebalance() {
     let mut dapp = deploy_with_adapters();
 
@@ -1591,6 +1687,68 @@ fun test_rebalance_invalid_protocol() {
 
         let requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
         destroy(requests);
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test, expected_failure(abort_code = errors::EWithdrawAmountMismatch, location = sam::wdr)]
+// A withdrawer cannot settle a protocol-sourced withdrawal without running the adapter fills: consuming
+// an unfilled request aborts instead of silently forfeiting the amount as unreachable principal.
+fun test_consume_unfilled_withdraw_request_aborts() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, protocol_a_adapter, protocol_b_adapter, scenario| {
+        let sam_coin = state.deposit(
+            coin::mint_for_testing(1_000_000_000, scenario.ctx()),
+            scenario.ctx(),
+        );
+
+        let from_protocols = vector[option::none(), option::none()];
+        let to_protocols = vector[
+            option::some(type_name::with_defining_ids<ProtocolA>()),
+            option::some(type_name::with_defining_ids<ProtocolB>()),
+        ];
+        let amounts = vector[500_000_000, 300_000_000];
+
+        let mut requests = state.rebalance(from_protocols, to_protocols, amounts, scenario.ctx());
+        let allocation_b = state.allocate_to_protocol(requests.pop_back(), ProtocolB {});
+        let allocation_a = state.allocate_to_protocol(requests.pop_back(), ProtocolA {});
+        protocol_a_adapter.balance.join(allocation_a);
+        protocol_b_adapter.balance.join(allocation_b);
+        protocol_a_adapter.available = fixed18::u64_to_fixed18(500_000_000, 9);
+        protocol_b_adapter.available = fixed18::u64_to_fixed18(300_000_000, 9);
+        requests.destroy_empty();
+
+        let mut protocol_request = ptr::request<BTC>();
+        let registry = state.mut_registry();
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolA {},
+            protocol_a_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        registry.approve_request(
+            &mut protocol_request,
+            ProtocolB {},
+            protocol_b_adapter.available,
+            fixed18::u64_to_fixed18(1_000_000_000_000, 9),
+            fixed18::zero(),
+            balance::zero(),
+        );
+        let liquidity = state.consume_protocol_earnings(protocol_request);
+
+        let (coin, mut requests, reclaims) = state.withdraw(sam_coin, liquidity, scenario.ctx());
+
+        // Skip the adapter fill and consume directly: must abort in wdr::consume.
+        let settled = state.consume_withdraw(requests.pop_back(), scenario.ctx());
+
+        destroy(settled);
+        destroy(requests);
+        destroy(reclaims);
+        destroy(coin);
     });
 
     dapp.end_with_adapters();
