@@ -50,15 +50,13 @@ async function vaultSummary(id: string) {
   // deposit APY (base + reward emissions) per market on-chain and key it `suilend:<id>` so rateFor
   // resolves it instead of falling back to the on-chain base rate.
   Object.assign(rates, await suilendApr.forVault(vaultCfg).catch(() => ({})));
-  // Current has no DefiLlama pool and its reward emissions aren't realized into the learned APR yet, so
-  // compute the reward APR on-chain and add it onto the adapter's learned base rate (keyed `current`).
-  const currentRewards = await currentApr.forVault(vaultCfg).catch(() => ({} as Record<string, number>));
+  // Current has no DefiLlama pool and its base learning is noisy on a fresh reserve, so compute the full
+  // deposit APY (base from the interest model + reward emissions) on-chain, keyed `current`.
+  Object.assign(rates, await currentApr.forVault(vaultCfg).catch(() => ({})));
   const total = Number(info.totalCoinIn) || 1;
-  // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend), use the adapter's
-  // own on-chain learned APR (also per-asset) so the two vaults never share a number. Current adds its
-  // computed reward APR on top of the learned base.
-  const rateFor = (a: { protocol: string; apr: number }) =>
-    (rates[a.protocol] || a.apr) + (currentRewards[a.protocol] ?? 0);
+  // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend / Current), use the
+  // computed on-chain rate (also per-asset) so the two vaults never share a number.
+  const rateFor = (a: { protocol: string; apr: number }) => rates[a.protocol] || a.apr;
   const grossForwardApy = info.allocations.reduce(
     (acc, x) => acc + (Number(x.amount) / total) * rateFor(x),
     0,
