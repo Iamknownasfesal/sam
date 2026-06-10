@@ -9,6 +9,7 @@ import { ConnectWallet } from '@/components/ConnectWallet';
 const NAV: { href: string; label: string; external?: boolean }[] = [
   { href: '/buy', label: 'BUY/REDEEM' },
   { href: '/earn', label: 'EARN' },
+  { href: '/allocations', label: 'ALLOCATIONS' },
   { href: '/portfolio', label: 'PORTFOLIO' },
   { href: 'https://docs.usesam.xyz', label: 'DOCS', external: true },
 ];
