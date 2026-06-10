@@ -191,17 +191,30 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
       </div>
       {a.rewards && a.rewards.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          {a.rewards.map((r) => (
-            <span
-              key={r}
-              title={`${r} liquidity rewards are auto-harvested and swapped to ${underlying} — already counted in the APY`}
-              className="flex items-center gap-1 rounded-full bg-[var(--color-surface-2)] px-1.5 py-1 ring-1 ring-[var(--color-border)]"
-            >
-              <TokenIcon symbol={r} className="h-4 w-4" />
-              <span className="text-[10px] leading-none text-[var(--color-faint)]">→</span>
-              <TokenIcon symbol={underlying} className="h-4 w-4" />
-            </span>
-          ))}
+          {a.rewards.map((r) => {
+            // A reward already in the underlying (e.g. Current's SUI deposit reward on samSUI) is folded
+            // directly, so skip the redundant "-> underlying" swap arrow.
+            const native = r === underlying;
+            return (
+              <span
+                key={r}
+                title={
+                  native
+                    ? `${r} liquidity rewards are auto-harvested — already counted in the APY`
+                    : `${r} liquidity rewards are auto-harvested and swapped to ${underlying} — already counted in the APY`
+                }
+                className="flex items-center gap-1 rounded-full bg-[var(--color-surface-2)] px-1.5 py-1 ring-1 ring-[var(--color-border)]"
+              >
+                <TokenIcon symbol={r} className="h-4 w-4" />
+                {!native && (
+                  <>
+                    <span className="text-[10px] leading-none text-[var(--color-faint)]">→</span>
+                    <TokenIcon symbol={underlying} className="h-4 w-4" />
+                  </>
+                )}
+              </span>
+            );
+          })}
         </div>
       )}
       <div className="mt-4 space-y-2 text-xs">
