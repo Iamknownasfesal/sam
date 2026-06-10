@@ -402,9 +402,9 @@ fun test_rebalance_optimal_depth_cap_binds() {
         // A is capped at 50% of its 200M depth = 100M (vs ~712.5M want and the 665M exposure cap).
         assert_eq!(*req_a.to_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
         assert_eq!(req_a.amount(), 100_000_000);
-        // B is uncapped: ~1/4 weight of the 950M pool.
+        // B is uncapped: its floored weight ~= 238.1M (just above the bare 1/4 of the 950M pool).
         assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
-        assert_eq!(req_b.amount() > 237_000_000 && req_b.amount() <= 238_000_000, true);
+        assert_eq!(req_b.amount() > 238_000_000 && req_b.amount() < 239_000_000, true);
 
         state.allocate_to_protocol(req_a, ProtocolA {}).destroy_for_testing();
         state.allocate_to_protocol(req_b, ProtocolB {}).destroy_for_testing();
@@ -514,17 +514,52 @@ fun test_rebalance_optimal_deploys_idle_by_apr() {
         assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
 
         // A (apr 3) has the larger share but is capped at max_exposure (70% of the 950M pool = 665M);
-        // B takes its 1/4 weight (~237.5M). The rest stays idle because of the cap.
+        // B takes its floored weight ((1 + 0.005) / 4.010 of the 950M pool ~= 238.1M, just above the bare
+        // 1/4 because of the bootstrap floor). The rest stays idle because of the cap.
         let amt_a = req_a.amount();
         let amt_b = req_b.amount();
         assert_eq!(amt_a, 665_000_000); // capped
-        assert_eq!(amt_b > 237_000_000 && amt_b <= 238_000_000, true);
+        assert_eq!(amt_b > 238_000_000 && amt_b < 239_000_000, true);
         assert_eq!(amt_a + amt_b <= 950_000_000, true);
 
         let bal_a = state.allocate_to_protocol(req_a, ProtocolA {});
         let bal_b = state.allocate_to_protocol(req_b, ProtocolB {});
         bal_a.destroy_for_testing();
         bal_b.destroy_for_testing();
+    });
+
+    dapp.end_with_adapters();
+}
+
+#[test]
+// A freshly registered protocol whose APR has not been learned yet (still zero) must not be locked out
+// of allocation once the others have positive APR: the bootstrap floor gives it a small share so it can
+// acquire a position and learn its real rate, instead of being stranded at zero forever.
+fun test_rebalance_optimal_bootstraps_zero_apr() {
+    let mut dapp = deploy_with_adapters();
+
+    dapp.tx_with_adapters!(|state, a_adapter, b_adapter, scenario| {
+        let mut requests = deployed_then_optimal!(
+            state, a_adapter, b_adapter, scenario,
+            1_000_000_000, 0, 0,
+            fixed18::u64_to_fixed18(3, 0), // A apr 3
+            fixed18::zero(), // B apr 0 (fresh / unmeasured)
+        );
+
+        assert_eq!(requests.length(), 2);
+        let req_b = requests.pop_back();
+        let req_a = requests.pop_back();
+        requests.destroy_empty();
+
+        // B, despite apr 0, still gets a small floored share (0.005 / 3.010 of the 950M pool ~= 1.58M)
+        // rather than zero; A takes the rest, capped at the 665M exposure cap.
+        assert_eq!(*req_a.to_witness().borrow(), type_name::with_defining_ids<ProtocolA>());
+        assert_eq!(req_a.amount(), 665_000_000);
+        assert_eq!(*req_b.to_witness().borrow(), type_name::with_defining_ids<ProtocolB>());
+        assert_eq!(req_b.amount() > 1_000_000 && req_b.amount() < 2_000_000, true);
+
+        state.allocate_to_protocol(req_a, ProtocolA {}).destroy_for_testing();
+        state.allocate_to_protocol(req_b, ProtocolB {}).destroy_for_testing();
     });
 
     dapp.end_with_adapters();

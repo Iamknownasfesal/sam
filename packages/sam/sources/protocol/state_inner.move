@@ -43,6 +43,14 @@ const DEFAULT_MAX_DEPTH_BPS: u64 = 5_000; // 50%
 /// matters at the idle-buffer boundary, where `deployable` can be a handful of atomic units.
 const MIN_DEPLOY: u64 = 1_000;
 
+/// Virtual APR floor (Fixed18, 0.5%) added to every protocol in the routing weight. A protocol can only
+/// learn its real APR by holding a position over time, but a fresh adapter starts at zero, and a pure
+/// APR-weighted target gives a zero-APR protocol zero allocation once the others have learned theirs, so
+/// it would stay locked out forever. The floor gives every protocol a small exploratory share so an
+/// unmeasured one always gets seeded and can learn; once its real APR is known the floor is negligible.
+/// It also makes the all-zero (fresh-vault) case an even split, so no separate branch is needed.
+const BOOTSTRAP_APR_FLOOR: u256 = 5_000_000_000_000_000;
+
 // === Structs ===
 
 public struct SamStateV1<phantom CoinIn, phantom SamCoin> has key, store {
@@ -458,12 +466,15 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     // Per-protocol current deployed (withdrawable) and total learned APR.
     let mut current = vector[];
     let mut total_current = 0;
+    // Weight each protocol by its APR plus a small floor, so an unmeasured (zero-APR) protocol still gets
+    // a share; `total_apr` is the floored total (sum of apr + floor over all protocols).
+    let floor = fixed18::from_raw_u256(BOOTSTRAP_APR_FLOOR);
     let mut total_apr = fixed18::zero();
     liquidity.do_ref!(|pl| {
         let cur = pl.available_liquidity().to_u64(decimals);
         current.push_back(cur);
         total_current = total_current + cur;
-        total_apr = total_apr.add(pl.apr());
+        total_apr = total_apr.add(pl.apr()).add(floor);
     });
 
     // Idle is treated as a node with target = buffer: the pool spread across protocols is everything
@@ -481,7 +492,6 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
 
     // Idle available to deploy this round (only the surplus above the buffer).
     let idle_left_init = if (idle > buffer) idle - buffer else 0;
-    let use_even = total_apr.is_zero();
     let pool_fixed18 = fixed18::u64_to_fixed18(pool, decimals);
     // The diversification cap only makes sense with more than one protocol; with a single registered
     // protocol it would otherwise strand (1 - max_exposure) of the pool as idle forever.
@@ -497,15 +507,12 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let mut i = 0;
     while (i < n) {
         let pl = liquidity.borrow(i);
-        let want = if (use_even) {
-            pool / n
-        } else {
-            pl.apr().div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals)
-        };
-        // When the APR-weighted want is zero (e.g. a freshly registered protocol whose learned APR is
-        // still zero while others have yield) the target is zero regardless of the depth cap, so skip
-        // its Fixed18 conversion. Otherwise cap the target at a fraction of this reserve's own depth, so
-        // a high-APR but shallow market can't be over-allocated into a position the vault couldn't exit.
+        // Floored APR weight: (apr + floor) / total. The floor guarantees a nonzero share for an
+        // unmeasured protocol, and makes the all-zero case an even split (floor / n*floor = 1/n).
+        let want = pl.apr().add(floor).div_down(total_apr).mul_down(pool_fixed18).to_u64(decimals);
+        // The want can still round to zero on a tiny pool, so the target is zero regardless of the depth
+        // cap; skip its Fixed18 conversion. Otherwise cap the target at a fraction of this reserve's own
+        // depth, so a high-APR but shallow market can't be over-allocated into a position it couldn't exit.
         let t = if (want == 0) {
             0
         } else {
