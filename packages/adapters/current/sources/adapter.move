@@ -307,7 +307,8 @@ public fun begin_approve_with_depth<CoinIn, SamCoin>(
     ctx: &mut TxContext,
 ): RewardHarvest<CoinIn, SamCoin> {
     let earnings = self.redeem_growth(app, market, registry, x_oracle, clock, ctx);
-    self.snapshot(state, earnings, reserve_cash)
+    let held = self.withdrawable_value(market);
+    self.snapshot(state, earnings, reserve_cash, held)
 }
 
 /// Learn the APR from the cToken exchange rate and return the base growth above the tracked principal,
@@ -374,9 +375,14 @@ fun snapshot<CoinIn, SamCoin>(
     state: &SAMState<CoinIn, SamCoin>,
     earnings: Balance<CoinIn>,
     reserve_cash: u64,
+    held: u64,
 ): RewardHarvest<CoinIn, SamCoin> {
     let decimals = state.decimals();
-    let withdrawable = if (reserve_cash < self.coin_in) reserve_cash else self.coin_in;
+    // Report the obligation's real cToken-backed value (capped at the reserve's withdrawable cash) as the
+    // from-side available, not coin_in: coin_in can sit above the held value by accumulated redeem rounding,
+    // and over-reporting it makes the withdraw planning allocate Current more than it can deliver, which
+    // then breaches the wdr/rbr under-fill envelope and aborts the withdraw.
+    let withdrawable = if (reserve_cash < held) reserve_cash else held;
     RewardHarvest {
         earnings,
         available: fixed18::u64_to_fixed18(withdrawable, decimals),
