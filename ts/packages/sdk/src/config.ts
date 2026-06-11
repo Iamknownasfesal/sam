@@ -60,64 +60,6 @@ export interface NaviRefs {
   rewards?: NaviRewardConfig;
 }
 
-/** One live Current reward stream resolved at build time from the reserve's deposit-side
- * `PoolRewardManager`. Current rotates its emission slots (a fixed index drifts out of date and the claim
- * aborts), so the active `(rewardType, rewardIndex)` is read fresh per transaction rather than pinned. A
- * stream paid in the vault's own coin folds directly (`native`); any other is swapped to `CoinIn` in a
- * single Cetus hop on the pinned `Pool<CoinIn, RewardCoin>`. */
-export interface CurrentRewardStream {
-  /** Reward-manager side: 0 = deposit (the only side a supply-only vault earns). */
-  rewardType: number;
-  /** Slot index into the manager's `pool_rewards` vector. */
-  rewardIndex: number;
-  rewardCoinType: string;
-  /** true => `rewardCoinType === vault.coinType`, folded directly with no swap. */
-  native: boolean;
-  /** Cetus `Pool<CoinIn, RewardCoin>` for the swap (set only when `native` is false). */
-  swapPool?: string;
-}
-
-/** Per-vault Current adapter wiring. Present once Current is deployed and registered for the vault; absent
- * vaults skip the Current leg entirely. */
-export interface CurrentRefs {
-  /** The `CurrentAdapter<CoinIn, SamCoin>` shared object. */
-  adapter: string;
-  /** The reserve's deposit-side `PoolRewardManager` (a `Field<TypeName, PoolRewardManager>` object), read
-   * at build time to resolve the live reward-slot indices. */
-  depositRewardManager: string;
-  /** The reserve's `ReserveBalance` field (holds `underlying_balance`); read at build time for the depth +
-   * available-liquidity snapshot, since Current exposes no public on-chain reserve-cash accessor. */
-  reserveBalance: string;
-  /** Pyth `PriceInfoObject` for this vault's coin. Current's `withdraw_as_coin` aborts on a stale x_oracle
-   * price (8000010), so `refresh_usd_price` copies this (Pyth-keeper-fresh) feed into the x_oracle in the
-   * same PTB before any withdraw. */
-  pythPriceInfo: string;
-  /** Reward coin types this reserve emits, for display (includes native rewards folded directly with no
-   * swap, which carry no `rewardPools` entry). */
-  rewardCoins: string[];
-  /** Pinned Cetus `Pool<CoinIn, RewardCoin>` per reward coin that must be swapped to `CoinIn`. */
-  rewardPools: { rewardCoinType: string; pool: string }[];
-}
-
-/** Resolved-at-build Current approve context: the live reward streams plus the reserve's withdrawable cash
- * (both read off-chain, since Current rotates slots and exposes no on-chain cash accessor). */
-export interface CurrentApproveContext {
-  streams: CurrentRewardStream[];
-  reserveCash: bigint;
-}
-
-/** The Current protocol's shared singletons, common to every vault deployed over it. */
-export interface CurrentShared {
-  app: string;
-  market: string;
-  registry: string;
-  xOracle: string;
-  /** The x_oracle package id (target of `user_oracle::refresh_usd_price`). */
-  xOraclePkg: string;
-  mainMarketType: string;
-  cetusConfig: string;
-}
-
 /** The reward a Suilend market emits (each `SAMState` can hold the main pool plus isolated markets, and
  * each market pays its own reward). */
 export type SuilendReward =
@@ -171,8 +113,6 @@ export interface VaultConfig {
   /** The Suilend markets this vault is deployed across (main pool plus any isolated markets). */
   suilendMarkets: SuilendMarketConfig[];
   navi: NaviRefs;
-  /** Current adapter wiring, present once Current is deployed for this vault. */
-  current?: CurrentRefs;
 }
 
 export interface SamConfig {
@@ -185,7 +125,6 @@ export interface SamConfig {
     scallop: string;
     suilend: string;
     naviAdapter: string;
-    current: string;
     samSui: string;
     samUsdc: string;
   };
@@ -194,8 +133,6 @@ export interface SamConfig {
   admin: string;
   suiSystemState: string;
   clock: string;
-  /** Current protocol shared singletons (undefined until Current is deployed). */
-  currentShared?: CurrentShared;
   vaults: VaultConfig[];
 }
 
@@ -227,31 +164,6 @@ const DEEP_SUI_POOL = '0xe01243f37f712ef87e556afb9b1d03d0fae13f96d324ec912daffc3
 const SSUI_TYPE = '0x83556891f4a0f233ce7b05cfe7f957d4020492a34f5405b2cb9377d060bef4bf::spring_sui::SPRING_SUI';
 const SSUI_LST_INFO = '0x15eda7330c8f99c30e430b4d82fd7ab2af3ead4ae17046fcb224aa9bad394f6b';
 
-// Current (cToken lending) shared singletons. `MainMarket` is the single market all our reserves live in;
-// App / Market / Registry / XOracle are global shared objects passed by reference into deposit / withdraw /
-// reward calls. The per-reserve deposit-side `PoolRewardManager`s (read to resolve live reward slots) are
-// pinned per vault in `CurrentRefs.depositRewardManager`.
-const CURRENT_PROTOCOL_PKG = '0xfe1d8929d13b00aaecd7642dec1c6d41cab82882a1b139efa46bf61dfd6380bf';
-const CURRENT_SHARED: CurrentShared = {
-  app: '0xd4395f77a48f6d64af2008280c8dc06ee0fe69953a141e683935f6086d849177',
-  market: '0x41f3d76aee8b20e53f7d0d395fdc09e241e683c7bc5d0f69674b545ee42549df',
-  registry: '0x53785858526d8ed3826cfc245b0fd53f16179036f38fc024c3851ef07b1538d7',
-  xOracle: '0x7aca2c7d1aa11640f8de16c4b6a2c3a672eb69872eddd59ed22a073908840e1a',
-  xOraclePkg: '0x144c57d6014488bc71c0902bddff482af090d13e2c61333ed903fe088220a92c',
-  mainMarketType: `${CURRENT_PROTOCOL_PKG}::market_type::MainMarket`,
-  cetusConfig: CETUS_GLOBAL_CONFIG,
-};
-// Pyth PriceInfoObjects per coin (kept fresh by Pyth keepers); same feeds NAVI reads.
-const CURRENT_SUI_PYTH = '0x801dbc2f0053d34734814b2d6df491ce7807a725fe9a01ad74a07e9c51396c37';
-const CURRENT_USDC_PYTH = '0x5dec622733a204ca27f5a90d8c2fad453cc6665186fd5dff13a83d0b6c9027ab';
-// Deposit-side `PoolRewardManager` (Field<TypeName, PoolRewardManager>) per reserve, read at build time to
-// resolve the active reward slot. Both reserves currently emit SUI on the deposit side.
-const CURRENT_SUI_REWARD_MANAGER = '0xfb619cf2bd2980ebce1659abf9221d9b1b8ba0fa07b789aadc1b0c864c531ef7';
-const CURRENT_USDC_REWARD_MANAGER = '0xa8ff2be08d9fa4c887de7d5abb254c3983c90dfc6147b767c9fce692824c55a1';
-// `ReserveBalance` field per reserve (holds `underlying_balance`), read at build time for the depth snapshot.
-const CURRENT_SUI_RESERVE = '0xfb094367ba02f778081335bc558f0ed735c63489a3eb9e8d13034558db5ee800';
-const CURRENT_USDC_RESERVE = '0x296bad48a22775cf8e343acb2f33d2a6c0dfa1d160c40b6a2b0ba3cb92bf7e31';
-
 const NAVI_ORACLE = {
   package: '0x203728f46eb10d19f8f8081db849c86aa8f2a19341b7fd84d7a0e74f053f6242',
   config: '0x1afe1cb83634f581606cc73c4487ddd8cc39a944b951283af23f7d69d5589478',
@@ -275,7 +187,6 @@ export const MAINNET: SamConfig = {
     scallop: '0x64941e01b651f6f44580aec9513b280eab261506111f32df67d4c29f5bffc063',
     suilend: '0x9b1b724d7e79e9d8eaf845b443b6aad3908b3189995614f1d9187f429764d238',
     naviAdapter: '0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317',
-    current: '0x1b3c9f9b269179944c44f0f3ede81f7240ef45d084403ab4330700b93e20ab71',
     samSui: '0xc380f265d2b4e61a38d241079575bc6e8cca690c27ffb278bfd97a53b8170f34',
     samUsdc: '0xcbce582b6f186550f3cab4c3672327e055fce98d12e5c1b9500d67d740452c0f',
   },
@@ -284,7 +195,6 @@ export const MAINNET: SamConfig = {
   admin: '0x0f6f1dc3a98eb6d5ae67ac13bc34f058f751e138a58aa2c62325becfa46f12fc',
   suiSystemState: '0x0000000000000000000000000000000000000000000000000000000000000005',
   clock: '0x0000000000000000000000000000000000000000000000000000000000000006',
-  currentShared: CURRENT_SHARED,
   vaults: [
     {
       id: 'samSUI',
@@ -332,16 +242,6 @@ export const MAINNET: SamConfig = {
           assetCoinTypes: ['0000000000000000000000000000000000000000000000000000000000000002::sui::SUI'],
           ruleIds: ['0xd483f186fa678d5f93912f5960f97f29796c12902245b79b9b7a87a4ca407e5a'],
         },
-      },
-      // SUI reserve pays a SUI deposit reward, folded directly (no swap).
-      current: {
-        adapter: '0xd4a38c52359a928f09c358adfe06080f15172a43f402473c33a437d3efdfa30b',
-        depositRewardManager: CURRENT_SUI_REWARD_MANAGER,
-        reserveBalance: CURRENT_SUI_RESERVE,
-        pythPriceInfo: CURRENT_SUI_PYTH,
-        // SUI deposit reward, folded directly (native, no swap).
-        rewardCoins: [SUI_TYPE],
-        rewardPools: [],
       },
     },
     {
@@ -413,15 +313,6 @@ export const MAINNET: SamConfig = {
           ruleIds: ['0xae82946d6cae4d5e7a779325394959fd7c2505405de71b2c01a2aac6ec3ab9da'],
         },
       },
-      // USDC reserve pays a SUI deposit reward, swapped SUI -> USDC on Cetus.
-      current: {
-        adapter: '0xe03303a1a9c867ffe6ed587aa1d341dabcb4f5cffff1f8adf74c27f038f02a0b',
-        depositRewardManager: CURRENT_USDC_REWARD_MANAGER,
-        reserveBalance: CURRENT_USDC_RESERVE,
-        pythPriceInfo: CURRENT_USDC_PYTH,
-        rewardCoins: [SUI_TYPE],
-        rewardPools: [{ rewardCoinType: SUI_TYPE, pool: USDC_SUI_POOL }],
-      },
     },
   ],
 };
@@ -454,7 +345,6 @@ export function vaultRewards(vault: VaultConfig): string[] {
   const set = new Set<string>();
   for (const m of vault.suilendMarkets) for (const r of marketRewards(m)) set.add(r);
   if (vault.navi.rewards) set.add(rewardSymbol(vault.navi.rewards.rewardType));
-  if (vault.current) for (const c of vault.current.rewardCoins) set.add(rewardSymbol(c));
   return [...set];
 }
 
@@ -462,7 +352,6 @@ export function vaultRewards(vault: VaultConfig): string[] {
 export function protocolLabel(key: string): string {
   if (key === 'scallop') return 'Scallop';
   if (key === 'navi') return 'NAVI';
-  if (key === 'current') return 'Current';
   if (key.startsWith('suilend:')) {
     const m = key.slice('suilend:'.length);
     return m === 'main' ? 'Suilend' : `Suilend (${m.charAt(0).toUpperCase() + m.slice(1)})`;

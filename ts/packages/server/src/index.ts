@@ -9,14 +9,12 @@ import { Indexer, symbolOf } from './indexer.js';
 import { Keeper, loadKeeperSigner } from './keeper.js';
 import { ProtocolRates } from './rates.js';
 import { SuilendApr } from './suilendApr.js';
-import { CurrentApr } from './currentApr.js';
 
 const sam = new SamClient({ network: config.network });
 const db = new IndexerDb(config.dbPath);
 const prices = new PythPriceProvider();
 const protocolRates = new ProtocolRates();
 const suilendApr = new SuilendApr(sam, prices);
-const currentApr = new CurrentApr(sam, prices);
 const indexer = new Indexer(sam, db, prices, protocolRates);
 
 if (config.runIndexer) indexer.start(config.pollIntervalMs);
@@ -50,12 +48,9 @@ async function vaultSummary(id: string) {
   // deposit APY (base + reward emissions) per market on-chain and key it `suilend:<id>` so rateFor
   // resolves it instead of falling back to the on-chain base rate.
   Object.assign(rates, await suilendApr.forVault(vaultCfg).catch(() => ({})));
-  // Current has no DefiLlama pool and its base learning is noisy on a fresh reserve, so compute the full
-  // deposit APY (base from the interest model + reward emissions) on-chain, keyed `current`.
-  Object.assign(rates, await currentApr.forVault(vaultCfg).catch(() => ({})));
   const total = Number(info.totalCoinIn);
-  // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend / Current), use the
-  // computed on-chain rate (also per-asset) so the two vaults never share a number.
+  // Prefer the live DefiLlama rate for this asset; where it has no pool (Suilend), use the computed
+  // on-chain rate (also per-asset) so the two vaults never share a number.
   const rateFor = (a: { protocol: string; apr: number }) => rates[a.protocol] || a.apr;
   // Weight each protocol by its share of the vault total. Guard total > 0 so a drained/empty vault can't
   // turn the base-unit allocation amounts into the weights themselves and blow the blend up.

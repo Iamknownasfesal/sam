@@ -7,8 +7,6 @@ import {
   marketRewards,
   protocolLabel,
   rewardSymbol,
-  type CurrentApproveContext,
-  type CurrentRewardStream,
   type Network,
   type SamConfig,
   type VaultConfig,
@@ -78,56 +76,6 @@ export class SamClient {
     return inner.objectId;
   }
 
-  /** Resolve the off-chain Current approve context for a vault: the live deposit-side reward slots plus the
-   * reserve's withdrawable cash. Current rotates its emission slots and reuses freed indices, so a claim on
-   * a stale index aborts; read the reserve's `PoolRewardManager` fresh and keep only slots that are present
-   * and not yet expired. A slot whose reward coin is the vault's own coin folds directly (native); any other
-   * is swapped on its pinned Cetus pool (slots with no pinned pool are skipped). The reserve cash (from the
-   * `ReserveBalance.underlying_balance`) feeds the adapter's depth + available snapshot. Returns `undefined`
-   * when the vault has no Current refs. */
-  async resolveCurrent(id: string, nowMs = Date.now()): Promise<CurrentApproveContext | undefined> {
-    const vault = this.vault(id);
-    if (!vault.current) return undefined;
-    const [mgrObj, reserveObj] = await this.sui.multiGetObjects({
-      ids: [vault.current.depositRewardManager, vault.current.reserveBalance],
-      options: { showContent: true },
-    });
-
-    const streams: CurrentRewardStream[] = [];
-    const mgrContent = mgrObj?.data?.content;
-    if (mgrContent && mgrContent.dataType === 'moveObject') {
-      // The manager is a Field<TypeName, PoolRewardManager>, so the pool_rewards live under value.fields.
-      const wrapper = mgrContent.fields as Record<string, any>;
-      const mgr = (wrapper.value?.fields ?? wrapper) as Record<string, any>;
-      const slots: unknown[] = mgr.pool_rewards ?? [];
-      const ownCoin = normalizeStructTag(vault.coinType);
-      slots.forEach((slot, rewardIndex) => {
-        if (slot == null) return; // freed slot (None)
-        const pr = ((slot as any).fields ?? slot) as Record<string, any>;
-        const end = Number(num(pr.end_time_ms));
-        if (end < nowMs) return; // expired emission
-        const name = pr.coin_type?.fields?.name ?? pr.coin_type?.name ?? pr.coin_type;
-        if (typeof name !== 'string' || !name) return;
-        const rewardCoinType = normalizeStructTag(`0x${name.replace(/^0x/, '')}`);
-        const native = rewardCoinType === ownCoin;
-        const swapPool = native
-          ? undefined
-          : vault.current!.rewardPools.find((p) => normalizeStructTag(p.rewardCoinType) === rewardCoinType)?.pool;
-        if (!native && !swapPool) return; // no pinned pool to swap this reward through
-        streams.push({ rewardType: 0, rewardIndex, rewardCoinType, native, swapPool });
-      });
-    }
-
-    // ReserveBalance is a Field<ReserveBalanceKey, ReserveBalance>, so underlying_balance is under value.fields.
-    let reserveCash = 0n;
-    const resContent = reserveObj?.data?.content;
-    if (resContent && resContent.dataType === 'moveObject') {
-      const rf = resContent.fields as Record<string, any>;
-      reserveCash = num((rf.value?.fields ?? rf).underlying_balance);
-    }
-    return { streams, reserveCash };
-  }
-
   async getVaultState(id: string): Promise<VaultState> {
     const vault = this.vault(id);
     const innerId = await this.innerStateId(vault);
@@ -175,7 +123,7 @@ export class SamClient {
     const vault = this.vault(id);
     const ids: {
       protocol: string;
-      protocolKind: 'scallop' | 'suilend' | 'navi' | 'current';
+      protocolKind: 'scallop' | 'suilend' | 'navi';
       market?: string;
       rewards: string[];
       adapterId: string;
@@ -194,16 +142,6 @@ export class SamClient {
         rewards: vault.navi.rewards ? [rewardSymbol(vault.navi.rewards.rewardType)] : [],
         adapterId: vault.adapters.navi,
       },
-      ...(vault.current
-        ? [
-            {
-              protocol: 'current',
-              protocolKind: 'current' as const,
-              rewards: vault.current.rewardCoins.map((c) => rewardSymbol(c)),
-              adapterId: vault.current.adapter,
-            },
-          ]
-        : []),
     ];
     const objs = await this.sui.multiGetObjects({
       ids: ids.map((i) => i.adapterId),
@@ -391,13 +329,12 @@ export class SamClient {
     tx: Transaction,
     id: string,
     coinIn: TransactionObjectArgument,
-    current?: CurrentApproveContext,
   ): TransactionObjectArgument {
     const vault = this.vault(id);
     const c = this.config;
     const avs = flow.allowedVersions(tx, c);
     const ptr = flow.newRequest(tx, c, vault, avs);
-    flow.approve(tx, c, vault, ptr, avs, current);
+    flow.approve(tx, c, vault, ptr, avs);
     const [sam, requests] = tx.moveCall({
       target: `${c.packages.sam}::state::deposit_and_rebalance`,
       typeArguments: [vault.coinType, vault.samCoinType],
@@ -412,13 +349,12 @@ export class SamClient {
     tx: Transaction,
     id: string,
     samCoin: TransactionObjectArgument,
-    current?: CurrentApproveContext,
   ): TransactionObjectArgument {
     const vault = this.vault(id);
     const c = this.config;
     const avs = flow.allowedVersions(tx, c);
     const ptr = flow.newRequest(tx, c, vault, avs);
-    flow.approve(tx, c, vault, ptr, avs, current);
+    flow.approve(tx, c, vault, ptr, avs);
     const [balance, requests, reclaims] = tx.moveCall({
       target: `${c.packages.sam}::state::withdraw`,
       typeArguments: [vault.coinType, vault.samCoinType],
@@ -442,12 +378,12 @@ export class SamClient {
   }
 
   /** Permissionless rebalance: harvest + deploy idle across every protocol by learned APR. */
-  rebalance(tx: Transaction, id: string, current?: CurrentApproveContext): void {
+  rebalance(tx: Transaction, id: string): void {
     const vault = this.vault(id);
     const c = this.config;
     const avs = flow.allowedVersions(tx, c);
     const ptr = flow.newRequest(tx, c, vault, avs);
-    flow.approve(tx, c, vault, ptr, avs, current);
+    flow.approve(tx, c, vault, ptr, avs);
     const requests = tx.moveCall({
       target: `${c.packages.sam}::state::rebalance_optimal`,
       typeArguments: [vault.coinType, vault.samCoinType],
@@ -462,13 +398,12 @@ export class SamClient {
    */
   async buildBuyTx(id: string, amount: bigint, sender: string): Promise<Transaction> {
     const vault = this.vault(id);
-    const current = await this.resolveCurrent(id);
     const tx = new Transaction();
     tx.setSenderIfNotSet(sender);
     // Resolves the input coin at build time: the gas coin for SUI, or the sender's own coins
     // (merged/split) for any other underlying (e.g. USDC).
     const coinIn = coinWithBalance({ type: vault.coinType, balance: amount });
-    const sam = this.buyWithCoin(tx, id, coinIn, current);
+    const sam = this.buyWithCoin(tx, id, coinIn);
     tx.transferObjects([sam], sender);
     return tx;
   }
@@ -480,7 +415,6 @@ export class SamClient {
    * omitted, the entire balance is redeemed.
    */
   async buildRedeemTx(id: string, samCoinIds: string[], sender: string, amount?: bigint): Promise<Transaction> {
-    const current = await this.resolveCurrent(id);
     const tx = new Transaction();
     tx.setSenderIfNotSet(sender);
     const [primary, ...rest] = samCoinIds;
@@ -488,17 +422,16 @@ export class SamClient {
     const coin = tx.object(primary);
     if (rest.length) tx.mergeCoins(coin, rest.map((r) => tx.object(r)));
     const toRedeem = amount != null ? tx.splitCoins(coin, [amount])[0]! : coin;
-    const out = this.redeemCoin(tx, id, toRedeem, current);
+    const out = this.redeemCoin(tx, id, toRedeem);
     tx.transferObjects([out], sender);
     return tx;
   }
 
   /** Build a permissionless rebalance transaction. */
   async buildRebalanceTx(id: string, sender: string): Promise<Transaction> {
-    const current = await this.resolveCurrent(id);
     const tx = new Transaction();
     tx.setSenderIfNotSet(sender);
-    this.rebalance(tx, id, current);
+    this.rebalance(tx, id);
     return tx;
   }
 }

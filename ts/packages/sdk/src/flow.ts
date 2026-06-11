@@ -7,7 +7,7 @@
  * rebalance/withdraw request vectors) flow between commands.
  */
 import type { Transaction, TransactionObjectArgument } from '@mysten/sui/transactions';
-import type { CurrentApproveContext, SamConfig, SuilendMarketConfig, VaultConfig } from './config.js';
+import type { SamConfig, SuilendMarketConfig, VaultConfig } from './config.js';
 
 type Arg = TransactionObjectArgument;
 
@@ -73,19 +73,6 @@ export function refreshNaviPrice(tx: Transaction, config: SamConfig, vault: Vaul
   });
 }
 
-/** Copy the (Pyth-keeper-fresh) PriceInfoObject for this vault's coin into Current's x_oracle. Current's
- * `withdraw_as_coin` reads the x_oracle and aborts on a stale price (8000010), so this must run in the same
- * PTB before any Current withdraw. No-op when the vault has no Current refs. */
-export function refreshCurrentPrice(tx: Transaction, config: SamConfig, vault: VaultConfig) {
-  if (!vault.current || !config.currentShared) return;
-  const cur = config.currentShared;
-  tx.moveCall({
-    target: `${cur.xOraclePkg}::user_oracle::refresh_usd_price`,
-    typeArguments: [vault.coinType],
-    arguments: [tx.object(cur.xOracle), tx.object(vault.current.pythPriceInfo), tx.object(config.clock)],
-  });
-}
-
 /** Approve one Suilend market onto the shared request, picking the wrapper that matches its reward kind. */
 function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: SuilendMarketConfig, ptr: Arg, avs: Arg) {
   const o = (id: string) => tx.object(id);
@@ -110,10 +97,8 @@ function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: Su
   }
 }
 
-/** Approve all protocols onto the shared request. `current` carries the off-chain-resolved Current context
- * (live reward slots + reserve cash); omit it to approve Current's base yield without harvesting or depth
- * (reserve cash 0 means Current reports no routable capacity that round, but the approval still lands). */
-export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, ptr: Arg, avs: Arg, current?: CurrentApproveContext) {
+/** Approve all protocols onto the shared request. */
+export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, ptr: Arg, avs: Arg) {
   const r = refs(config, vault);
   const o = (id: string) => tx.object(id);
   // NAVI's approve harvests yield by withdrawing, which values the account against the oracle - refresh
@@ -148,54 +133,6 @@ export function approve(tx: Transaction, config: SamConfig, vault: VaultConfig, 
   } else {
     tx.moveCall({ target: `${r.NAV}::flow::approve_navi`, typeArguments: r.TCS, arguments: [o(r.state), ptr, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
   }
-
-  // Current (if deployed for this vault).
-  approveCurrent(tx, config, vault, ptr, avs, current);
-}
-
-/** Approve the Current reserve onto the shared request: open the cycle (reporting the reserve's withdrawable
- * cash as depth), fold each live reward, finalize. The `RewardHarvest` hot potato is threaded across the PTB
- * (begin -> harvest* -> end), so any number of native / swap rewards compose. No-op when the vault has no
- * Current refs; with no context, reserve cash 0 (no routable capacity) and no harvests. */
-export function approveCurrent(tx: Transaction, config: SamConfig, vault: VaultConfig, ptr: Arg, avs: Arg, ctx?: CurrentApproveContext) {
-  if (!vault.current || !config.currentShared) return;
-  const cur = config.currentShared;
-  const cap = vault.current;
-  const C = config.packages.current;
-  const o = (id: string) => tx.object(id);
-  const T = [vault.coinType, vault.samCoinType];
-  const reserveCash = ctx?.reserveCash ?? 0n;
-  const streams = ctx?.streams ?? [];
-
-  // Current's withdraw_as_coin aborts on a stale x_oracle price. Approve runs first in every PTB that can
-  // withdraw from Current (harvest growth, rebalance-out, user redeem), so one refresh here covers the tx.
-  refreshCurrentPrice(tx, config, vault);
-
-  const harvest = tx.moveCall({
-    target: `${C}::current_adapter::begin_approve_with_depth`,
-    typeArguments: T,
-    arguments: [o(cap.adapter), o(vault.state), o(cur.app), o(cur.market), o(cur.registry), o(cur.xOracle), tx.pure.u64(reserveCash), o(config.clock)],
-  });
-  for (const s of streams) {
-    if (s.native) {
-      tx.moveCall({
-        target: `${C}::current_adapter::harvest_reward_native`,
-        typeArguments: T,
-        arguments: [o(cap.adapter), harvest, o(cur.app), o(cur.market), tx.pure.u8(s.rewardType), tx.pure.u64(s.rewardIndex), o(config.clock)],
-      });
-    } else {
-      tx.moveCall({
-        target: `${C}::current_adapter::harvest_reward_swap`,
-        typeArguments: [...T, s.rewardCoinType],
-        arguments: [o(cap.adapter), harvest, o(cur.app), o(cur.market), o(cur.cetusConfig), o(s.swapPool!), tx.pure.u8(s.rewardType), tx.pure.u64(s.rewardIndex), o(config.clock)],
-      });
-    }
-  }
-  tx.moveCall({
-    target: `${C}::current_adapter::end_approve`,
-    typeArguments: T,
-    arguments: [o(cap.adapter), o(vault.state), ptr, harvest, o(config.clock), avs],
-  });
 }
 
 /** Deploy the to-side of the rebalance requests across all protocols. Each adapter consumes its own
@@ -209,10 +146,6 @@ export function allocate(tx: Transaction, config: SamConfig, vault: VaultConfig,
     leftover = tx.moveCall({ target: `${r.SUI}::flow::allocate_suilend`, typeArguments: [m.poolType, r.coinType, r.samCoinType], arguments: [o(r.state), leftover, o(m.adapter), o(m.lendingMarket), o(r.CLOCK), avs] });
   }
   leftover = tx.moveCall({ target: `${r.NAV}::flow::allocate`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
-  if (vault.current && config.currentShared) {
-    const cur = config.currentShared;
-    leftover = tx.moveCall({ target: `${config.packages.current}::flow::allocate_current`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(vault.current.adapter), o(cur.app), o(cur.market), o(r.CLOCK), avs] });
-  }
   return leftover;
 }
 
@@ -234,10 +167,6 @@ export function fillRebalance(tx: Transaction, config: SamConfig, vault: VaultCo
     reqs = tx.moveCall({ target: `${r.NAV}::flow::fill_rebalance_sui`, typeArguments: r.TCS, arguments: [o(r.state), reqs, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
   } else {
     reqs = tx.moveCall({ target: `${r.NAV}::flow::fill_rebalance`, typeArguments: r.TCS, arguments: [o(r.state), reqs, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
-  }
-  if (vault.current && config.currentShared) {
-    const cur = config.currentShared;
-    reqs = tx.moveCall({ target: `${config.packages.current}::flow::fill_rebalance_current`, typeArguments: r.TCS, arguments: [o(r.state), reqs, o(vault.current.adapter), o(cur.app), o(cur.market), o(cur.registry), o(cur.xOracle), o(r.CLOCK), avs] });
   }
   return reqs;
 }
@@ -272,10 +201,6 @@ export function fill(tx: Transaction, config: SamConfig, vault: VaultConfig, req
     leftover = tx.moveCall({ target: `${r.NAV}::flow::fill_sui`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), o(r.SYS), avs] });
   } else {
     leftover = tx.moveCall({ target: `${r.NAV}::flow::fill`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(r.navi), o(r.CLOCK), o(r.oracle), o(r.storage), o(r.pool), o(r.iv2), o(r.iv3), avs] });
-  }
-  if (vault.current && config.currentShared) {
-    const cur = config.currentShared;
-    leftover = tx.moveCall({ target: `${config.packages.current}::flow::fill_current`, typeArguments: r.TCS, arguments: [o(r.state), leftover, o(vault.current.adapter), o(cur.app), o(cur.market), o(cur.registry), o(cur.xOracle), o(r.CLOCK), avs] });
   }
   return leftover;
 }

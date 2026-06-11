@@ -15,7 +15,6 @@ const config = {
     { package: '@local-pkg/sam-scallop', path: move('adapters/scallop') },
     { package: '@local-pkg/sam-suilend', path: move('adapters/suilend') },
     { package: '@local-pkg/sam-navi', path: move('adapters/navi') },
-    { package: '@local-pkg/sam-current', path: move('adapters/current') },
   ],
 };
 

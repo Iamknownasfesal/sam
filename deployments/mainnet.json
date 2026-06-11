@@ -1,7 +1,7 @@
 {
   "network": "mainnet",
   "chainId": "35834a8a",
-  "comment": "SAM mainnet deployment (2026-06-11 republish). External protocol ids unchanged; every SAM package is published at version 1 (fresh).",
+  "comment": "SAM mainnet deployment. External protocol ids unchanged; every SAM package is published at version 1 (fresh).",
   "deployer": "0x15788c285cf736b48659ee396604671b597539d532dc221b781c9f496e81af88",
   "packages": {
     "InterestMath": "0x99a1d666d9e4792bee2f34a2693aeab95a57b3c662da2e68574a03e929e60b0e",
@@ -31,12 +31,6 @@
       "latest": "0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317",
       "upgradeCap": "0x6e31544c1caa8366965a0ef611deda25135e30f5553b98ba9f6d2eceb29ad697",
       "original": "0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317"
-    },
-    "SamCurrentAdapter": {
-      "comment": "Separate package: vendors the Current (cToken lending) protocol; threaded into the flow at the PTB level.",
-      "latest": "0x1b3c9f9b269179944c44f0f3ede81f7240ef45d084403ab4330700b93e20ab71",
-      "upgradeCap": "0x3074d8f8d58aa46b01bb1fc9059e990d72269e2b2fc504ba4441c6b91e4b3bff",
-      "original": "0x1b3c9f9b269179944c44f0f3ede81f7240ef45d084403ab4330700b93e20ab71"
     },
     "SamSUI": {
       "package": "0xc380f265d2b4e61a38d241079575bc6e8cca690c27ffb278bfd97a53b8170f34",
@@ -70,8 +64,7 @@
       "currency": "0xe297c523986af588cae338b9ceaf6507078119d600fe8bc1fb6e0de96ea3799c",
       "adapters": {
         "scallop": "0x2455794f8bdf6ea4b87c10cf196438f6fc9bc6af953a5d0cca0909f5cd67dff2",
-        "navi": "0x1b890f70c1bec87878082daa10a3c076845edfb9c50a46065ce65741ed066dae",
-        "current": "0xd4a38c52359a928f09c358adfe06080f15172a43f402473c33a437d3efdfa30b"
+        "navi": "0x1b890f70c1bec87878082daa10a3c076845edfb9c50a46065ce65741ed066dae"
       },
       "suilendMarkets": {
         "main": {
@@ -97,8 +90,7 @@
       "currency": "0xe250c4f4b29c68a30da2f3151ba9aa89cd75fe5fc05599cca4e9219f47f11376",
       "adapters": {
         "scallop": "0xaa6b59183314bf432d700915e706fc94d4103e076f5cc39d58cdf0ec363acf59",
-        "navi": "0xe6e3430c5e07602bc73ea0145db81185ba54da39a58506fbe96394f0620b3abf",
-        "current": "0xe03303a1a9c867ffe6ed587aa1d341dabcb4f5cffff1f8adf74c27f038f02a0b"
+        "navi": "0xe6e3430c5e07602bc73ea0145db81185ba54da39a58506fbe96394f0620b3abf"
       },
       "suilendMarkets": {
         "main": {
