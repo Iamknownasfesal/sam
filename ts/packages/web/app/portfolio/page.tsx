@@ -194,7 +194,7 @@ function UserActivityRow({ e, vaults }: { e: ActivityEvent; vaults: Vault[] }) {
         <span className={isDep ? 'text-[var(--color-accent)]' : 'text-[var(--color-fg)]'}>
           {isDep ? '+' : '−'}{fmtAmount(fromBaseUnits(e.coinInAmount, dec))} {u}
         </span>
-        <a href={`https://suiscan.xyz/mainnet/tx/${e.txDigest}`} target="_blank" rel="noopener noreferrer" className="text-xs text-[var(--color-muted)] hover:text-[var(--color-accent)]" title="View transaction">↗</a>
+        <a href={`https://suivision.xyz/txblock/${e.txDigest}`} target="_blank" rel="noopener noreferrer" className="text-xs text-[var(--color-muted)] hover:text-[var(--color-accent)]" title="View transaction">↗</a>
       </div>
     </li>
   );

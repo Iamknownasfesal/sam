@@ -129,7 +129,7 @@ function Row({ e, underlying, decimals }: { e: ActivityEvent; underlying: string
           </span>
         )}
         <a
-          href={`https://suiscan.xyz/mainnet/tx/${e.txDigest}`}
+          href={`https://suivision.xyz/txblock/${e.txDigest}`}
           target="_blank"
           rel="noopener noreferrer"
           className="text-xs text-[var(--color-muted)] hover:text-[var(--color-accent)]"
