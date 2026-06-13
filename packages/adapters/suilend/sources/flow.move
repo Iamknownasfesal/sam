@@ -13,10 +13,10 @@ use cetus_clmm::{config::GlobalConfig, pool::Pool as CetusPool};
 use liquid_staking::liquid_staking::LiquidStakingInfo;
 use sam::{
     ptr::ProtocolRequest,
-    rbr::RebalanceRequest,
+    rbr::{Self, RebalanceRequest},
     sam_allowed_versions::AllowedVersions,
     state::SAMState,
-    wdr::WithdrawRequest
+    wdr::{Self, WithdrawRequest}
 };
 use sam_suilend::suilend_adapter::{Self, SuilendAdapter};
 use sui::{clock::Clock, sui::SUI};
@@ -163,17 +163,11 @@ public fun allocate_suilend<SuilendPool, CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<CoinIn, SamCoin>> {
-    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
-    let mut leftover = vector[];
-    requests.do!(|request| {
-        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
-        if (request.to_witness() == option::some(w)) {
-            suilend.allocate_to_protocol(state, lending_market, request, clock, av, ctx);
-        } else {
-            leftover.push_back(request);
-        };
-    });
-    leftover
+    rbr::allocate_matching!(
+        requests,
+        suilend_adapter::witness_type<SuilendPool, SamCoin>(),
+        |request| suilend.allocate_to_protocol(state, lending_market, request, clock, av, ctx),
+    )
 }
 
 /// Fill one non-staked Suilend market's rebalance requests on the from-side: withdraw the requested amount
@@ -188,14 +182,11 @@ public fun fill_rebalance_suilend<SuilendPool, CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<CoinIn, SamCoin>> {
-    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.from_witness() == option::some(w)) {
-            suilend.withdraw_rbr(state, lending_market, request, clock, option::none(), av, ctx);
-        };
-    });
-    requests
+    rbr::fill_matching!(
+        requests,
+        suilend_adapter::witness_type<SuilendPool, SamCoin>(),
+        |request| suilend.withdraw_rbr(state, lending_market, request, clock, option::none(), av, ctx),
+    )
 }
 
 /// Staked-SUI variant of `fill_rebalance_suilend`: withdraws through the unstake flow.
@@ -209,14 +200,20 @@ public fun fill_rebalance_suilend_sui<SuilendPool, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<SUI, SamCoin>> {
-    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.from_witness() == option::some(w)) {
-            suilend.withdraw_rbr_sui(state, lending_market, request, clock, option::none(), system_state, av, ctx);
-        };
-    });
-    requests
+    rbr::fill_matching!(
+        requests,
+        suilend_adapter::witness_type<SuilendPool, SamCoin>(),
+        |request| suilend.withdraw_rbr_sui(
+            state,
+            lending_market,
+            request,
+            clock,
+            option::none(),
+            system_state,
+            av,
+            ctx,
+        ),
+    )
 }
 
 /// Fill one non-staked Suilend market's withdraw requests; leave the rest.
@@ -229,14 +226,11 @@ public fun fill_suilend<SuilendPool, CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<WithdrawRequest<CoinIn, SamCoin>> {
-    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.get_witness() == w) {
-            suilend.withdraw_wdr(state, lending_market, request, clock, option::none(), av, ctx);
-        };
-    });
-    requests
+    wdr::fill_matching!(
+        requests,
+        suilend_adapter::witness_type<SuilendPool, SamCoin>(),
+        |request| suilend.withdraw_wdr(state, lending_market, request, clock, option::none(), av, ctx),
+    )
 }
 
 /// Fill the staked-SUI Suilend market's withdraw requests via the unstake flow; leave the rest.
@@ -250,21 +244,18 @@ public fun fill_suilend_sui<SuilendPool, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<WithdrawRequest<SUI, SamCoin>> {
-    let w = suilend_adapter::witness_type<SuilendPool, SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.get_witness() == w) {
-            suilend.withdraw_wdr_sui(
-                state,
-                lending_market,
-                request,
-                clock,
-                option::none(),
-                system_state,
-                av,
-                ctx,
-            );
-        };
-    });
-    requests
+    wdr::fill_matching!(
+        requests,
+        suilend_adapter::witness_type<SuilendPool, SamCoin>(),
+        |request| suilend.withdraw_wdr_sui(
+            state,
+            lending_market,
+            request,
+            clock,
+            option::none(),
+            system_state,
+            av,
+            ctx,
+        ),
+    )
 }

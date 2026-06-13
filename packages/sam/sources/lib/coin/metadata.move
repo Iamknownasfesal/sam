@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// A plain-struct snapshot of the share coin's `Currency` metadata, cached on the vault so reads never
+/// need the registry object; refreshed via `state::refresh_metadata`.
 module sam::sam_coin_metadata;
 
 use std::string::String;

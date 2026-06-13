@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Wraps the share coin's `TreasuryCap` so only the vault can mint/burn. Requires zero pre-existing
+/// supply at construction: the exchange rate assumes every outstanding share was minted against tracked
+/// underlying.
 module sam::sam_coin_treasury;
 
 use sam::sam_errors as errors;

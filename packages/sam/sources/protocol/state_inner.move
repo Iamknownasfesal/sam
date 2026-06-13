@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// The vault's inner state and accounting core, reached only through `sam::state` (which holds it as a
+/// dynamic object field so the logic can be swapped wholesale at an upgrade). Owns the share/underlying
+/// exchange rate, the idle balance, fee accrual, the incentive stream, the protocol registry, and the
+/// allocation algorithms that size every withdraw and rebalance request the adapters then settle.
 module sam::state_inner;
 
 use interest_math::fixed18::{Self, Fixed18};
@@ -498,7 +502,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
     let max_per = if (n <= 1) {
         pool
     } else {
-        (((pool as u128) * (max_exposure_bps as u128)) / 10_000) as u64
+        bps_share(pool, max_exposure_bps)
     };
 
     // Target per protocol (APR-weighted, capped) and remaining releasable supply of over-target ones.
@@ -516,8 +520,7 @@ public(package) fun rebalance_optimal<CoinIn, SamCoin>(
         let t = if (want == 0) {
             0
         } else {
-            let depth_cap =
-                (((pl.depth().to_u64(decimals) as u128) * (max_depth_bps as u128)) / 10_000) as u64;
+            let depth_cap = bps_share(pl.depth().to_u64(decimals), max_depth_bps);
             min_u64(min_u64(want, max_per), depth_cap)
         };
         target.push_back(t);
@@ -639,13 +642,16 @@ public(package) fun reclaim_from_protocol<CoinIn, SamCoin>(
     state.balance.join(reclaimed);
 }
 
+/// `bps` of `value`, rounded down (widened through u128 so the product cannot overflow).
+fun bps_share(value: u64, bps: u64): u64 {
+    (((value as u128) * (bps as u128)) / 10_000) as u64
+}
+
 /// The idle-buffer target in base units: `idle_buffer_bps` of the vault total. The vault total is read
 /// from the exchange rate's `coin_in` — the single source of truth for total underlying (it tracks the
 /// identical value a separate `total_coin_in` field used to duplicate on every deposit/withdraw/fold).
 fun idle_buffer_target<CoinIn, SamCoin>(state: &SamStateV1<CoinIn, SamCoin>): u64 {
-    let buffer =
-        ((state.exchange_rate.coin_in() as u128) * (state.allocation_config.idle_buffer_bps as u128)) / 10_000;
-    buffer as u64
+    bps_share(state.exchange_rate.coin_in(), state.allocation_config.idle_buffer_bps)
 }
 
 /// Fold harvested or vested `CoinIn` into the vault: lift the exchange rate, join the balance, and update

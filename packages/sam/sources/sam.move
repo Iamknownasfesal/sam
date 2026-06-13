@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Package entry module: claims the publisher and bootstraps the `SAM`-typed access-control objects
+/// (super admin + shared ACL) at publish time. `SAM` is the phantom type every `AdminWitness` in the
+/// protocol is parameterized over.
 module sam::sam;
 
 use sam::acl;

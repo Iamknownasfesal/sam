@@ -7,6 +7,7 @@ authors = ["Fesal (@iamknownasfesal)"]
 [dependencies]
 Sam = { local = "../../sam" }
 SamApr = { local = "../apr" }
+SamAdapterCommon = { local = "../common" }
 InterestMath = { local = "../../libs/math" }
 CetusClmm = { local = "../../../vendor/cetus" }
 lending_core = { local = "../../../vendor/navi" }

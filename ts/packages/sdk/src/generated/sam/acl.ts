@@ -1,6 +1,17 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Two-tier access control, typed by the protocol's marker (`T = SAM`): a single
+ * transferable `SuperAdmin` manages a set of `Admin` capability objects, and
+ * `sign_in` exchanges a live `Admin` for the ephemeral `AdminWitness` the rest of
+ * the package gates on. Admins are keyed by the Admin OBJECT id (not the holder's
+ * wallet), super-admin handover is delayed by 3 epochs, and destroying the super
+ * admin is irreversible.
+ */
+
 import { MoveTuple, MoveStruct, normalizeMoveArguments, type RawTransactionArgument } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction } from '@mysten/sui/transactions';

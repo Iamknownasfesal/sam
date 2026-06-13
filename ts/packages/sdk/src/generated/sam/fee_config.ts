@@ -1,6 +1,14 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * The vault's fee schedule in basis points: `deposit` and `withdraw` are taken
+ * from user flows, `protocol` from harvested earnings. All start at zero and are
+ * hard-capped at `MAX_FEE_BPS`.
+ */
+
 import { MoveStruct, normalizeMoveArguments } from '../utils/index.js';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
 import * as bps from './deps/interest_bps/bps.js';

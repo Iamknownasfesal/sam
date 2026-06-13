@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// The vault's share/underlying exchange rate: `sam` shares outstanding against `coin_in` total
+/// underlying (idle + deployed + accrued earnings). All rounding is down, in the vault's favour, and an
+/// ERC4626-style virtual offset bounds share-price manipulation (see `VIRTUAL`).
 module sam::exchange_rate;
 
 use interest_math::u128::mul_div_down;

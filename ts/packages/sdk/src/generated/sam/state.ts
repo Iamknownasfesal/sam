@@ -1,6 +1,28 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Public entry surface of a SAM vault. A `SAMState<CoinIn, SamCoin>` is the shared
+ * object users and adapters interact with; the actual accounting lives in a
+ * `SamStateV1` held as a dynamic object field (`Key`), so an upgrade can swap the
+ * whole inner implementation without migrating the outer object.
+ * 
+ * Every user action runs one approval cycle: `new_protocol_request` opens a
+ * `ProtocolRequest` hot potato, each registered adapter approves it (reporting
+ * liquidity, depth, APR, and harvested earnings), and the action consumes it — so
+ * balances, prices, and earnings are always settled across ALL protocols before
+ * any funds move. Withdrawals and rebalances likewise hand out hot-potato requests
+ * (`WithdrawRequest` / `RebalanceRequest`) that the adapters fill in the same PTB;
+ * the type-level `(CoinIn, SamCoin)` pair binds every request to the one vault
+ * that issued it.
+ * 
+ * Admin entry points are gated by `AdminWitness<SAM>` (see `sam::acl`) and every
+ * function checks the package version against the shared `AllowedVersions` object,
+ * so superseded packages stop serving.
+ */
+
 import { MoveTuple, MoveStruct, normalizeMoveArguments, type RawTransactionArgument } from '../utils/index.js';
 import { bcs, type BcsType } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
@@ -28,6 +50,11 @@ export interface NewOptions {
         string
     ];
 }
+/**
+ * Create and share a vault for `CoinIn`, minting shares as `SamCoin`. The treasury
+ * cap must have zero supply (the vault must be the only minter for the share price
+ * to be meaningful).
+ */
 export function _new(options: NewOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -64,6 +91,12 @@ export interface DepositOptions {
         string
     ];
 }
+/**
+ * Deposit `coin_in` and mint `SamCoin` shares at the current exchange rate (after
+ * the cycle's vested incentive and harvested earnings are folded in, so the
+ * depositor pays the up-to-date price). The deposit lands in the idle balance;
+ * pair with `deposit_and_rebalance` to deploy it immediately.
+ */
 export function deposit(options: DepositOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -181,6 +214,13 @@ export interface WithdrawOptions {
         string
     ];
 }
+/**
+ * Burn `sam_coin` and redeem the underlying at the current exchange rate. Returns
+ * the idle-served part immediately plus the `WithdrawRequest`s the adapters must
+ * fill for the protocol-sourced rest, and `RebalanceRequest` reclaims that top the
+ * idle buffer back up (they settle through `reclaim_from_protocol`, which only
+ * ever credits idle, so the top-up cannot be redirected).
+ */
 export function withdraw(options: WithdrawOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -224,6 +264,11 @@ export interface RebalanceOptions {
         string
     ];
 }
+/**
+ * Admin-directed rebalance: move `amounts[i]` from `from_protocols[i]` to
+ * `to_protocols[i]` (`none` = idle on either side). Returns the hot-potato
+ * requests the adapters fill and consume in the same PTB.
+ */
 export function rebalance(options: RebalanceOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -349,6 +394,11 @@ export interface SetPausedOptions {
         string
     ];
 }
+/**
+ * Admin: pause/unpause the vault. While paused every user action and rebalance
+ * aborts; only the approval cycle itself (earnings folding) keeps running so
+ * accounting never drifts.
+ */
 export function setPaused(options: SetPausedOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -385,6 +435,7 @@ export interface UpdateDepositFeeOptions {
         string
     ];
 }
+/** Admin: set the deposit fee in bps (capped by `fee_config::MAX_FEE_BPS`). */
 export function updateDepositFee(options: UpdateDepositFeeOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -421,6 +472,10 @@ export interface UpdateWithdrawFeeOptions {
         string
     ];
 }
+/**
+ * Admin: set the withdraw fee in bps (taken on both the idle-served and
+ * protocol-sourced parts).
+ */
 export function updateWithdrawFee(options: UpdateWithdrawFeeOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -457,6 +512,10 @@ export interface UpdateProtocolFeeOptions {
         string
     ];
 }
+/**
+ * Admin: set the protocol (performance) fee in bps, taken from harvested earnings
+ * before they lift the share price.
+ */
 export function updateProtocolFee(options: UpdateProtocolFeeOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -492,6 +551,10 @@ export interface RegisterProtocolOptions {
         string
     ];
 }
+/**
+ * Admin: register an adapter's `Witness` type. From the next cycle on, every
+ * approval set must include it, and it becomes a valid rebalance source/sink.
+ */
 export function registerProtocol(options: RegisterProtocolOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -569,6 +632,10 @@ export interface AllocationConfigOptions {
         string
     ];
 }
+/**
+ * The configured `(idle_buffer_bps, max_exposure_bps, max_depth_bps)` allocation
+ * parameters.
+ */
 export function allocationConfig(options: AllocationConfigOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -645,6 +712,10 @@ export interface WithdrawFeesOptions {
         string
     ];
 }
+/**
+ * Admin: withdraw every accrued fee balance (deposit + withdraw + protocol) as one
+ * coin.
+ */
 export function withdrawFees(options: WithdrawFeesOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -680,6 +751,10 @@ export interface RefreshMetadataOptions {
         string
     ];
 }
+/**
+ * Admin: re-cache the share coin's registry metadata (name/symbol/icon) after it
+ * changes upstream.
+ */
 export function refreshMetadata(options: RefreshMetadataOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -712,6 +787,10 @@ export interface NewProtocolRequestOptions {
         string
     ];
 }
+/**
+ * Open the approval cycle: returns the `ProtocolRequest` hot potato that every
+ * registered adapter must approve before any user action can consume it.
+ */
 export function newProtocolRequest(options: NewProtocolRequestOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -755,6 +834,12 @@ export interface ApproveProtocolRequestOptions<Witness extends BcsType<any>> {
         string
     ];
 }
+/**
+ * Adapter-facing: record one protocol's approval — its withdrawable `available`
+ * liquidity, the reserve's total `depth`, its learned `apr`, and the cycle's
+ * harvested `earnings` — onto the open request, authenticated by the adapter's
+ * `witness`.
+ */
 export function approveProtocolRequest<Witness extends BcsType<any>>(options: ApproveProtocolRequestOptions<Witness>) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -798,6 +883,10 @@ export interface FillWithdrawRequestOptions<Witness extends BcsType<any>> {
         string
     ];
 }
+/**
+ * Adapter-facing: settle redeemed funds into a withdraw request, authenticated by
+ * the adapter's `witness` (which must match the one the request was issued for).
+ */
 export function fillWithdrawRequest<Witness extends BcsType<any>>(options: FillWithdrawRequestOptions<Witness>) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -833,6 +922,11 @@ export interface ConsumeWithdrawRequestOptions {
         string
     ];
 }
+/**
+ * Consume the (filled) withdraw requests into one payout coin, charging the
+ * withdraw fee on each protocol-sourced part. The terminal step of a
+ * protocol-touching withdrawal.
+ */
 export function consumeWithdrawRequest(options: ConsumeWithdrawRequestOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -869,6 +963,11 @@ export interface AllocateToProtocolOptions<Witness extends BcsType<any>> {
         string
     ];
 }
+/**
+ * Adapter-facing: consume a rebalance request whose sink is the adapter's
+ * `witness`, releasing the filled funds for the adapter to deposit into its
+ * protocol.
+ */
 export function allocateToProtocol<Witness extends BcsType<any>>(options: AllocateToProtocolOptions<Witness>) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -903,6 +1002,11 @@ export interface ReclaimFromProtocolOptions {
         string
     ];
 }
+/**
+ * Consume one idle-bound (to = none) rebalance request, crediting whatever was
+ * filled back to the idle balance and settling `deployed_liquidity` against the
+ * amount actually returned.
+ */
 export function reclaimFromProtocol(options: ReclaimFromProtocolOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -980,6 +1084,10 @@ export interface FillRebalanceRequestOptions<Witness extends BcsType<any>> {
         string
     ];
 }
+/**
+ * Adapter-facing: settle withdrawn funds into a rebalance request's from-side,
+ * authenticated by the source adapter's `witness`.
+ */
 export function fillRebalanceRequest<Witness extends BcsType<any>>(options: FillRebalanceRequestOptions<Witness>) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [
@@ -1011,6 +1119,7 @@ export interface DecimalsOptions {
         string
     ];
 }
+/** The `CoinIn` decimals, cached at vault creation. */
 export function decimals(options: DecimalsOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam';
     const argumentsTypes = [

@@ -1,0 +1,11 @@
+[package]
+name = "SamAdapterCommon"
+edition = "2024"
+license = "LicenseRef-SAM-1.0"
+authors = ["Fesal (@iamknownasfesal)"]
+
+[dependencies]
+CetusClmm = { local = "../../../vendor/cetus" }
+
+[addresses]
+sam_adapter_common = "0x0"

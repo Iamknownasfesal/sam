@@ -1,6 +1,15 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Withdraw request hot potato: the protocol-sourced part of one user redemption.
+ * `state::withdraw` issues one per protocol that must contribute, the adapter
+ * named by `witness` `fill`s it, and `state::consume_withdraw_request` settles it
+ * into the payout; having no abilities it cannot be dropped half-way.
+ */
+
 import { MoveStruct, normalizeMoveArguments } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
@@ -21,6 +30,7 @@ export interface GetCoinAmountOptions {
         request: TransactionArgument
     ];
     typeArguments: [
+        string,
         string
     ];
 }
@@ -47,6 +57,7 @@ export interface GetWitnessOptions {
         request: TransactionArgument
     ];
     typeArguments: [
+        string,
         string
     ];
 }

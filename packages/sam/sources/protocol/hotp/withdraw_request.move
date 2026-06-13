@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Withdraw request hot potato: the protocol-sourced part of one user redemption. `state::withdraw`
+/// issues one per protocol that must contribute, the adapter named by `witness` `fill`s it, and
+/// `state::consume_withdraw_request` settles it into the payout; having no abilities it cannot be
+/// dropped half-way.
 module sam::wdr;
 
 use sam::sam_errors as errors;
@@ -75,4 +79,24 @@ public(package) fun consume<CoinIn, SamCoin>(
     );
 
     (balance, witness)
+}
+
+// === Routing Macros ===
+
+/// Run `$fill` on each request whose `witness` is `$witness`; pass the whole vector through for the
+/// next adapter's leg. Holds the walk every adapter package would otherwise repeat; expands at the call
+/// site, so the adapters stay in their own packages with no runtime coupling.
+public macro fun fill_matching<$CoinIn, $SamCoin>(
+    $requests: vector<WithdrawRequest<$CoinIn, $SamCoin>>,
+    $witness: TypeName,
+    $fill: |&mut WithdrawRequest<$CoinIn, $SamCoin>|,
+): vector<WithdrawRequest<$CoinIn, $SamCoin>> {
+    let witness = $witness;
+    let mut requests = $requests;
+    requests.do_mut!(|request| {
+        if (request.get_witness() == witness) {
+            $fill(request);
+        };
+    });
+    requests
 }

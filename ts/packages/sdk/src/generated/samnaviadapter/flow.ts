@@ -263,6 +263,74 @@ export function approveNaviSui(options: ApproveNaviSuiOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface ApproveNaviSuiRewardArguments {
+    state: RawTransactionArgument<string>;
+    ptr: TransactionArgument;
+    navi: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rewardFund: RawTransactionArgument<string>;
+    globalConfig: RawTransactionArgument<string>;
+    rewardPool: RawTransactionArgument<string>;
+    av: TransactionArgument;
+}
+export interface ApproveNaviSuiRewardOptions {
+    package?: string;
+    arguments: ApproveNaviSuiRewardArguments | [
+        state: RawTransactionArgument<string>,
+        ptr: TransactionArgument,
+        navi: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rewardFund: RawTransactionArgument<string>,
+        globalConfig: RawTransactionArgument<string>,
+        rewardPool: RawTransactionArgument<string>,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Staked-SUI approve that also harvests a reward paired directly with `CoinIn` as
+ * coin A of the pinned `RewardCoin/CoinIn` pool (e.g. the SUI reserve's vSUI
+ * emission on a samSUI vault, swapped vSUI -> SUI).
+ */
+export function approveNaviSuiReward(options: ApproveNaviSuiRewardOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x3::sui_system::SuiSystemState',
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["state", "ptr", "navi", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rewardFund", "globalConfig", "rewardPool", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'flow',
+        function: 'approve_navi_sui_reward',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface AllocateArguments {
     state: RawTransactionArgument<string>;
     requests: TransactionArgument;

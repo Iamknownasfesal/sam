@@ -40,6 +40,12 @@ use_environment = "mainnet"
 manifest_digest = "B978391208F0D5DCA6C7EC6E6E888BF32EB6F3FA59D6222E7BF030BC64411E6B"
 deps = { InterestBPS = "InterestBPS", InterestMath = "InterestMath", std = "MoveStdlib", sui = "Sui" }
 
+[pinned.mainnet.SamAdapterCommon]
+source = { local = "../common" }
+use_environment = "mainnet"
+manifest_digest = "8A471DA1693B3CDA591DAEA727858E58AD348A7AE2B6D0127F6439EB3486C886"
+deps = { CetusClmm = "CetusClmm", std = "MoveStdlib", sui = "Sui" }
+
 [pinned.mainnet.SamApr]
 source = { local = "../apr" }
 use_environment = "mainnet"
@@ -49,8 +55,8 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.mainnet.SamNaviAdapter]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "B0A9095C4AEFBE750B3ECEEC24F44B1F3709117843619F7EEDBF1E403C338447"
-deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
+manifest_digest = "E034A35F14A08503F885754955D52DE7F6BBF9F202106C8E7D5FECFA6C67A526"
+deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamAdapterCommon = "SamAdapterCommon", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.Sui]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "367fd808279bed26f7c64fc63160062a2ee29ab7" }
@@ -118,6 +124,12 @@ use_environment = "testnet"
 manifest_digest = "16D33278D7A89FC40EEE6CED969A9D8FB321A2D20A4B177E83C4839217B09D9A"
 deps = { InterestBPS = "InterestBPS", InterestMath = "InterestMath", std = "MoveStdlib", sui = "Sui" }
 
+[pinned.testnet.SamAdapterCommon]
+source = { local = "../common" }
+use_environment = "testnet"
+manifest_digest = "EA72DF29D57F8051AA91B8879913DB70B468AA2F9BD6FF1341FA744A16588089"
+deps = { CetusClmm = "CetusClmm", std = "MoveStdlib", sui = "Sui" }
+
 [pinned.testnet.SamApr]
 source = { local = "../apr" }
 use_environment = "testnet"
@@ -127,8 +139,8 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.testnet.SamNaviAdapter]
 source = { root = true }
 use_environment = "testnet"
-manifest_digest = "D4F2CBA73A2E2ED0C153ACD5E7EFF4261B42C3439B7AAA4A357291C8AD7509E1"
-deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
+manifest_digest = "76B188C56DFDD10C46F4D782A2F614ED3C72D160A9C0E3844A61D9CB043808E5"
+deps = { CetusClmm = "CetusClmm", InterestMath = "InterestMath", Sam = "Sam", SamAdapterCommon = "SamAdapterCommon", SamApr = "SamApr", lending_core = "lending_core", navi_oracle = "navi_oracle", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.testnet.Sui]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "367fd808279bed26f7c64fc63160062a2ee29ab7" }

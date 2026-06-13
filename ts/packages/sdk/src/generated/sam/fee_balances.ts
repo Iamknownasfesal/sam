@@ -1,6 +1,13 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Accrued-fee custody, split by source (deposit / withdraw / protocol) so each
+ * stream is separately observable on-chain; withdrawn together by the admin.
+ */
+
 import { MoveStruct, normalizeMoveArguments } from '../utils/index.js';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
 import * as balance from './deps/sui/balance.js';

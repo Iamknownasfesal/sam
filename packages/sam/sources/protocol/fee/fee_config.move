@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// The vault's fee schedule in basis points: `deposit` and `withdraw` are taken from user flows,
+/// `protocol` from harvested earnings. All start at zero and are hard-capped at `MAX_FEE_BPS`.
 module sam::fee_config;
 
 use interest_bps::bps::{Self, BPS};

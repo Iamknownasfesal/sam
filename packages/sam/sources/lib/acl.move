@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Two-tier access control, typed by the protocol's marker (`T = SAM`): a single transferable
+/// `SuperAdmin` manages a set of `Admin` capability objects, and `sign_in` exchanges a live `Admin` for
+/// the ephemeral `AdminWitness` the rest of the package gates on. Admins are keyed by the Admin OBJECT id
+/// (not the holder's wallet), super-admin handover is delayed by 3 epochs, and destroying the super admin
+/// is irreversible.
 module sam::acl;
 
 use sam::{sam_errors as errors, sam_events as events};

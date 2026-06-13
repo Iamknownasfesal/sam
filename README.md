@@ -109,13 +109,13 @@ const tx = sam.buildBuyTx('samSUI', 1_000_000_000n, sender);   // 1 SUI -> samSU
 
 | Package | ID |
 | --- | --- |
-| sam (core) | `0xe87b8f0d267ca2436863570c735dfda4130fd0f7446059ec64343c4962cd0735` |
-| apr | `0xf2ce590164b8f688b80790b75028b5f9ef4493ef1cffdd5901c9292088029ca4` |
-| scallop adapter | `0x64941e01b651f6f44580aec9513b280eab261506111f32df67d4c29f5bffc063` |
-| suilend adapter | `0x9b1b724d7e79e9d8eaf845b443b6aad3908b3189995614f1d9187f429764d238` |
-| navi adapter | `0xa02a0683ce74b8192fb221a2d5e9457a060c5ca0542df3200c0ea3be90138317` |
-| samSUI vault | `0x0114328bb3df77c9b209435e275f44025122a26bc2edd57183d00891a7a69f62` |
-| samUSDC vault | `0x08e58bf68c720c282543f5261882baf2cf355ec53ca68c13fed0dfa99e55e14b` |
+| sam (core) | `0x6f3c9ce6b1f496974066ab37640eb09017a6b9d392138039021db4e4e4c6032c` |
+| apr | `0xd4450b190660b6df4eeb7151dfc249e565ed727aea37bf9aea9266bcece6d8af` |
+| scallop adapter | `0x13e5a8e8a29b62fed77dfd0cd8d35a08d55e690dba2b430437449f135cd09ec9` |
+| suilend adapter | `0xf28ffed06bc7d07fca5d6044dd089ba8db46b0d97f506fe98c008cabc864fad5` |
+| navi adapter | `0x90f21445ffb8786a327c31949a70d67c46576cb66c8913db1a689ab72829bf60` |
+| samSUI vault | `0x0f386c1f036d55b8d8d16b7a8738d6e51a5adf06707fbc236eb4fd3381bba6c1` |
+| samUSDC vault | `0x57b0fbc9b3d299015480b56ff7cee04b7191ac9c2f6a8f75f1044b4366b5b5ae` |
 
 The full manifest (every package, object, adapter, and external dependency) is in [`deployments/mainnet.json`](deployments/mainnet.json); the SDK reads its own copy from `ts/packages/sdk/src/config.ts`.
 

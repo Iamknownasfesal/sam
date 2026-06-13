@@ -1,6 +1,17 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * The vault's inner state and accounting core, reached only through `sam::state`
+ * (which holds it as a dynamic object field so the logic can be swapped wholesale
+ * at an upgrade). Owns the share/underlying exchange rate, the idle balance, fee
+ * accrual, the incentive stream, the protocol registry, and the allocation
+ * algorithms that size every withdraw and rebalance request the adapters then
+ * settle.
+ */
+
 import { MoveStruct } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import * as balance from './deps/sui/balance.js';

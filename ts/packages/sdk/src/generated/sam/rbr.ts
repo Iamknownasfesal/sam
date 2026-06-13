@@ -1,6 +1,15 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Rebalance request hot potato: one funds movement of `amount` between a source
+ * (`from_witness`; idle when none) and a sink (`to_witness`; idle when none). The
+ * source adapter `fill`s it, the sink adapter `consume`s it (or `consume_idle`
+ * credits idle), and having no abilities it cannot be dropped half-way.
+ */
+
 import { MoveStruct, normalizeMoveArguments } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
@@ -22,6 +31,7 @@ export interface FromWitnessOptions {
         request: TransactionArgument
     ];
     typeArguments: [
+        string,
         string
     ];
 }
@@ -48,6 +58,7 @@ export interface ToWitnessOptions {
         request: TransactionArgument
     ];
     typeArguments: [
+        string,
         string
     ];
 }
@@ -74,6 +85,7 @@ export interface AmountOptions {
         request: TransactionArgument
     ];
     typeArguments: [
+        string,
         string
     ];
 }

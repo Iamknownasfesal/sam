@@ -15,10 +15,10 @@ use lending_core::{
 use oracle::oracle::PriceOracle;
 use sam::{
     ptr::ProtocolRequest,
-    rbr::RebalanceRequest,
+    rbr::{Self, RebalanceRequest},
     sam_allowed_versions::AllowedVersions,
     state::SAMState,
-    wdr::WithdrawRequest
+    wdr::{Self, WithdrawRequest}
 };
 use sam_navi_adapter::navi_adapter::{Self, NaviAdapter};
 use sui::clock::Clock;
@@ -193,17 +193,21 @@ public fun allocate<CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<CoinIn, SamCoin>> {
-    let navi_w = navi_adapter::witness_type<SamCoin>();
-    let mut leftover = vector[];
-    requests.do!(|request| {
-        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
-        if (request.to_witness() == option::some(navi_w)) {
-            navi.allocate_to_protocol(state, clock, storage, pool, incentive_v2, incentive_v3, request, av, ctx);
-        } else {
-            leftover.push_back(request);
-        };
-    });
-    leftover
+    rbr::allocate_matching!(
+        requests,
+        navi_adapter::witness_type<SamCoin>(),
+        |request| navi.allocate_to_protocol(
+            state,
+            clock,
+            storage,
+            pool,
+            incentive_v2,
+            incentive_v3,
+            request,
+            av,
+            ctx,
+        ),
+    )
 }
 
 /// Fill the NAVI from-side of the rebalance requests: withdraw the requested amount and settle it into
@@ -221,14 +225,22 @@ public fun fill_rebalance<CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<CoinIn, SamCoin>> {
-    let navi_w = navi_adapter::witness_type<SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.from_witness() == option::some(navi_w)) {
-            navi.withdraw_rbr(state, clock, oracle, storage, pool, incentive_v2, incentive_v3, request, av, ctx);
-        };
-    });
-    requests
+    rbr::fill_matching!(
+        requests,
+        navi_adapter::witness_type<SamCoin>(),
+        |request| navi.withdraw_rbr(
+            state,
+            clock,
+            oracle,
+            storage,
+            pool,
+            incentive_v2,
+            incentive_v3,
+            request,
+            av,
+            ctx,
+        ),
+    )
 }
 
 /// Staked-SUI variant of `fill_rebalance`: withdraws through the unstake flow.
@@ -246,14 +258,23 @@ public fun fill_rebalance_sui<CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<RebalanceRequest<CoinIn, SamCoin>> {
-    let navi_w = navi_adapter::witness_type<SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        if (request.from_witness() == option::some(navi_w)) {
-            navi.withdraw_rbr_sui(state, clock, oracle, storage, pool, incentive_v2, incentive_v3, system_state, request, av, ctx);
-        };
-    });
-    requests
+    rbr::fill_matching!(
+        requests,
+        navi_adapter::witness_type<SamCoin>(),
+        |request| navi.withdraw_rbr_sui(
+            state,
+            clock,
+            oracle,
+            storage,
+            pool,
+            incentive_v2,
+            incentive_v3,
+            system_state,
+            request,
+            av,
+            ctx,
+        ),
+    )
 }
 
 /// Fill the NAVI withdraw requests for the staked-SUI vault, returning the (now fully-filled) vector
@@ -272,27 +293,23 @@ public fun fill_sui<CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<WithdrawRequest<CoinIn, SamCoin>> {
-    let navi_w = navi_adapter::witness_type<SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        let witness = request.get_witness();
-        if (witness == navi_w) {
-            navi.withdraw_wdr_sui(
-                state,
-                clock,
-                oracle,
-                storage,
-                pool,
-                incentive_v2,
-                incentive_v3,
-                system_state,
-                request,
-                av,
-                ctx,
-            );
-        };
-    });
-    requests
+    wdr::fill_matching!(
+        requests,
+        navi_adapter::witness_type<SamCoin>(),
+        |request| navi.withdraw_wdr_sui(
+            state,
+            clock,
+            oracle,
+            storage,
+            pool,
+            incentive_v2,
+            incentive_v3,
+            system_state,
+            request,
+            av,
+            ctx,
+        ),
+    )
 }
 
 /// Fill the NAVI withdraw requests for a non-staked vault (e.g. USDC).
@@ -309,24 +326,20 @@ public fun fill<CoinIn, SamCoin>(
     av: &AllowedVersions,
     ctx: &mut TxContext,
 ): vector<WithdrawRequest<CoinIn, SamCoin>> {
-    let navi_w = navi_adapter::witness_type<SamCoin>();
-    let mut requests = requests;
-    requests.do_mut!(|request| {
-        let witness = request.get_witness();
-        if (witness == navi_w) {
-            navi.withdraw_wdr(
-                state,
-                clock,
-                oracle,
-                storage,
-                pool,
-                incentive_v2,
-                incentive_v3,
-                request,
-                av,
-                ctx,
-            );
-        };
-    });
-    requests
+    wdr::fill_matching!(
+        requests,
+        navi_adapter::witness_type<SamCoin>(),
+        |request| navi.withdraw_wdr(
+            state,
+            clock,
+            oracle,
+            storage,
+            pool,
+            incentive_v2,
+            incentive_v3,
+            request,
+            av,
+            ctx,
+        ),
+    )
 }

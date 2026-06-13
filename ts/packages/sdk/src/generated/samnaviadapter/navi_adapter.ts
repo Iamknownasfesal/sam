@@ -8,23 +8,31 @@
  * incompatible Switchboard oracle versions and so cannot share a Move package's
  * linkage; the deposit/withdraw/rebalance flow is composed across packages at the
  * PTB level.
+ * 
+ * NAVI tracks deposits internally in `Storage` keyed by the `AccountCap`'s
+ * address, so the adapter owns the vault's position by owning the cap and tracks
+ * the deposited principal in `coin_in` so harvests pull only the growth above it.
+ * The SUI reserve liquid-stakes idle deposits, so its withdrawals go through the
+ * unstake flow (`withdraw_with_account_cap_v2` + `SuiSystemState`); deposits and
+ * reads are identical for staked and non-staked reserves. Reward emissions are
+ * claimed with admin-configured selectors, buffered per coin, and swapped to
+ * `CoinIn` through admin-pinned Cetus pools once they cross the redeem floor.
  */
 
-import { MoveStruct, MoveTuple, normalizeMoveArguments, type RawTransactionArgument } from '../utils/index.js';
+import { MoveTuple, MoveStruct, normalizeMoveArguments, type RawTransactionArgument } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';
-import * as type_name from './deps/std/type_name.js';
 import * as balance from './deps/sui/balance.js';
 import * as account from './deps/lending_core/account.js';
 import * as table from './deps/sui/table.js';
+import * as apr from './deps/sam_apr/apr.js';
+import * as reward_apr from './deps/sam_apr/reward_apr.js';
 import * as fixed18 from './deps/interest_math/fixed18.js';
 const $moduleName = '@local-pkg/sam-navi::navi_adapter';
-export const RewardBufferKey = new MoveStruct({ name: `${$moduleName}::RewardBufferKey`, fields: {
-        coin: type_name.TypeName
-    } });
 export const NaviWitness = new MoveTuple({ name: `${$moduleName}::NaviWitness<phantom SamCoin>`, fields: [bcs.bool()] });
 export const NaviAdapter = new MoveStruct({ name: `${$moduleName}::NaviAdapter<phantom CoinIn, phantom SamCoin>`, fields: {
         id: bcs.Address,
+        /** Tracked principal in underlying units; harvests pull only the growth above it. */
         coin_in: bcs.u64(),
         dust: balance.Balance,
         account_cap: account.AccountCap,
@@ -35,14 +43,10 @@ export const NaviAdapter = new MoveStruct({ name: `${$moduleName}::NaviAdapter<p
         reward_rule_table: table.Table,
         mid_pool: bcs.Address,
         min_reward_redeem: bcs.u64(),
-        apr: bcs.u256(),
-        apr_ratio: bcs.u256(),
-        apr_sync_ms: bcs.u64(),
-        reward_flow: bcs.u64(),
-        reward_apr: bcs.u256(),
-        reward_sync_ms: bcs.u64()
+        apr: apr.AprState,
+        reward: reward_apr.RewardAprState
     } });
-export const RewardHarvest = new MoveStruct({ name: `${$moduleName}::RewardHarvest<phantom CoinIn>`, fields: {
+export const RewardHarvest = new MoveStruct({ name: `${$moduleName}::RewardHarvest<phantom CoinIn, phantom SamCoin>`, fields: {
         earnings: balance.Balance,
         available: fixed18.Fixed18,
         apr: fixed18.Fixed18,
@@ -65,6 +69,10 @@ export interface NewOptions {
         string
     ];
 }
+/**
+ * Create and share the adapter for one NAVI reserve, opening a fresh NAVI account
+ * for the vault. Reward coins are configured afterwards via `set_reward_config`.
+ */
 export function _new(options: NewOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam-navi';
     const argumentsTypes = [
@@ -77,39 +85,6 @@ export function _new(options: NewOptions) {
         package: packageAddress,
         module: 'navi_adapter',
         function: 'new',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
-export interface UpdateAprArguments {
-    self: RawTransactionArgument<string>;
-    apr: RawTransactionArgument<number | bigint>;
-    _: TransactionArgument;
-}
-export interface UpdateAprOptions {
-    package?: string;
-    arguments: UpdateAprArguments | [
-        self: RawTransactionArgument<string>,
-        apr: RawTransactionArgument<number | bigint>,
-        _: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-export function updateApr(options: UpdateAprOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        'u256',
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "apr", "_"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'update_apr',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
@@ -262,30 +237,39 @@ export function setMinRewardRedeem(options: SetMinRewardRedeemOptions) {
         typeArguments: options.typeArguments
     });
 }
-export interface MinRewardRedeemArguments {
+export interface UpdateAprArguments {
     self: RawTransactionArgument<string>;
+    apr: RawTransactionArgument<number | bigint>;
+    _: TransactionArgument;
 }
-export interface MinRewardRedeemOptions {
+export interface UpdateAprOptions {
     package?: string;
-    arguments: MinRewardRedeemArguments | [
-        self: RawTransactionArgument<string>
+    arguments: UpdateAprArguments | [
+        self: RawTransactionArgument<string>,
+        apr: RawTransactionArgument<number | bigint>,
+        _: TransactionArgument
     ];
     typeArguments: [
         string,
         string
     ];
 }
-/** The configured minimum reward buffer required before redeeming + swapping. */
-export function minRewardRedeem(options: MinRewardRedeemOptions) {
+/**
+ * Admin: seed the learned APR (routing weight only; the on-chain learning keeps
+ * running on top).
+ */
+export function updateApr(options: UpdateAprOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam-navi';
     const argumentsTypes = [
+        null,
+        'u256',
         null
     ] satisfies (string | null)[];
-    const parameterNames = ["self"];
+    const parameterNames = ["self", "apr", "_"];
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'navi_adapter',
-        function: 'min_reward_redeem',
+        function: 'update_apr',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
@@ -330,165 +314,6 @@ export function injectReward(options: InjectRewardOptions) {
         typeArguments: options.typeArguments
     });
 }
-export interface AllocateToProtocolArguments {
-    self: RawTransactionArgument<string>;
-    state: RawTransactionArgument<string>;
-    storage: RawTransactionArgument<string>;
-    pool: RawTransactionArgument<string>;
-    incentiveV2: RawTransactionArgument<string>;
-    incentiveV3: RawTransactionArgument<string>;
-    rebalanceRequest: TransactionArgument;
-    av: TransactionArgument;
-}
-export interface AllocateToProtocolOptions {
-    package?: string;
-    arguments: AllocateToProtocolArguments | [
-        self: RawTransactionArgument<string>,
-        state: RawTransactionArgument<string>,
-        storage: RawTransactionArgument<string>,
-        pool: RawTransactionArgument<string>,
-        incentiveV2: RawTransactionArgument<string>,
-        incentiveV3: RawTransactionArgument<string>,
-        rebalanceRequest: TransactionArgument,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-export function allocateToProtocol(options: AllocateToProtocolOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        null,
-        '0x2::clock::Clock',
-        null,
-        null,
-        null,
-        null,
-        null,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "state", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'allocate_to_protocol',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
-export interface WithdrawWdrArguments {
-    self: RawTransactionArgument<string>;
-    state: RawTransactionArgument<string>;
-    oracle: RawTransactionArgument<string>;
-    storage: RawTransactionArgument<string>;
-    pool: RawTransactionArgument<string>;
-    incentiveV2: RawTransactionArgument<string>;
-    incentiveV3: RawTransactionArgument<string>;
-    withdrawRequest: TransactionArgument;
-    av: TransactionArgument;
-}
-export interface WithdrawWdrOptions {
-    package?: string;
-    arguments: WithdrawWdrArguments | [
-        self: RawTransactionArgument<string>,
-        state: RawTransactionArgument<string>,
-        oracle: RawTransactionArgument<string>,
-        storage: RawTransactionArgument<string>,
-        pool: RawTransactionArgument<string>,
-        incentiveV2: RawTransactionArgument<string>,
-        incentiveV3: RawTransactionArgument<string>,
-        withdrawRequest: TransactionArgument,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-export function withdrawWdr(options: WithdrawWdrOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        null,
-        '0x2::clock::Clock',
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "withdrawRequest", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'withdraw_wdr',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
-export interface WithdrawRbrArguments {
-    self: RawTransactionArgument<string>;
-    state: RawTransactionArgument<string>;
-    oracle: RawTransactionArgument<string>;
-    storage: RawTransactionArgument<string>;
-    pool: RawTransactionArgument<string>;
-    incentiveV2: RawTransactionArgument<string>;
-    incentiveV3: RawTransactionArgument<string>;
-    rebalanceRequest: TransactionArgument;
-    av: TransactionArgument;
-}
-export interface WithdrawRbrOptions {
-    package?: string;
-    arguments: WithdrawRbrArguments | [
-        self: RawTransactionArgument<string>,
-        state: RawTransactionArgument<string>,
-        oracle: RawTransactionArgument<string>,
-        storage: RawTransactionArgument<string>,
-        pool: RawTransactionArgument<string>,
-        incentiveV2: RawTransactionArgument<string>,
-        incentiveV3: RawTransactionArgument<string>,
-        rebalanceRequest: TransactionArgument,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-/**
- * Withdraw the requested amount from the NAVI reserve to fill a rebalance request,
- * so funds can be moved from NAVI to another protocol (protocol->protocol and
- * protocol->idle rebalances). Mirrors `withdraw_wdr` but settles a
- * `RebalanceRequest`.
- */
-export function withdrawRbr(options: WithdrawRbrOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        null,
-        '0x2::clock::Clock',
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'withdraw_rbr',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
 export interface BeginApproveArguments {
     self: RawTransactionArgument<string>;
     state: RawTransactionArgument<string>;
@@ -517,7 +342,7 @@ export interface BeginApproveOptions {
 /**
  * Open an approval for a non-staked reserve: learn the realized APR on-chain from
  * NAVI's supply index, harvest the accrued base growth, and snapshot the reserve's
- * available liquidity + depth. Fold in any rewards with `harvest_reward`, then
+ * available liquidity + depth. Fold in any rewards with `harvest_reward*`, then
  * finalize with `end_approve`.
  */
 export function beginApprove(options: BeginApproveOptions) {
@@ -537,117 +362,6 @@ export function beginApprove(options: BeginApproveOptions) {
         package: packageAddress,
         module: 'navi_adapter',
         function: 'begin_approve',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
-export interface WithdrawWdrSuiArguments {
-    self: RawTransactionArgument<string>;
-    state: RawTransactionArgument<string>;
-    oracle: RawTransactionArgument<string>;
-    storage: RawTransactionArgument<string>;
-    pool: RawTransactionArgument<string>;
-    incentiveV2: RawTransactionArgument<string>;
-    incentiveV3: RawTransactionArgument<string>;
-    withdrawRequest: TransactionArgument;
-    av: TransactionArgument;
-}
-export interface WithdrawWdrSuiOptions {
-    package?: string;
-    arguments: WithdrawWdrSuiArguments | [
-        self: RawTransactionArgument<string>,
-        state: RawTransactionArgument<string>,
-        oracle: RawTransactionArgument<string>,
-        storage: RawTransactionArgument<string>,
-        pool: RawTransactionArgument<string>,
-        incentiveV2: RawTransactionArgument<string>,
-        incentiveV3: RawTransactionArgument<string>,
-        withdrawRequest: TransactionArgument,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-export function withdrawWdrSui(options: WithdrawWdrSuiOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        null,
-        '0x2::clock::Clock',
-        null,
-        null,
-        null,
-        null,
-        null,
-        '0x3::sui_system::SuiSystemState',
-        null,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "withdrawRequest", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'withdraw_wdr_sui',
-        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
-        typeArguments: options.typeArguments
-    });
-}
-export interface WithdrawRbrSuiArguments {
-    self: RawTransactionArgument<string>;
-    state: RawTransactionArgument<string>;
-    oracle: RawTransactionArgument<string>;
-    storage: RawTransactionArgument<string>;
-    pool: RawTransactionArgument<string>;
-    incentiveV2: RawTransactionArgument<string>;
-    incentiveV3: RawTransactionArgument<string>;
-    rebalanceRequest: TransactionArgument;
-    av: TransactionArgument;
-}
-export interface WithdrawRbrSuiOptions {
-    package?: string;
-    arguments: WithdrawRbrSuiArguments | [
-        self: RawTransactionArgument<string>,
-        state: RawTransactionArgument<string>,
-        oracle: RawTransactionArgument<string>,
-        storage: RawTransactionArgument<string>,
-        pool: RawTransactionArgument<string>,
-        incentiveV2: RawTransactionArgument<string>,
-        incentiveV3: RawTransactionArgument<string>,
-        rebalanceRequest: TransactionArgument,
-        av: TransactionArgument
-    ];
-    typeArguments: [
-        string,
-        string
-    ];
-}
-/**
- * Staked-reserve variant of `withdraw_rbr` for SUI: withdraws through the unstake
- * flow so NAVI's staked SUI reserve can also be rebalanced to another protocol or
- * to idle. Mirrors `withdraw_wdr_sui` but settles a `RebalanceRequest`.
- */
-export function withdrawRbrSui(options: WithdrawRbrSuiOptions) {
-    const packageAddress = options.package ?? '@local-pkg/sam-navi';
-    const argumentsTypes = [
-        null,
-        null,
-        '0x2::clock::Clock',
-        null,
-        null,
-        null,
-        null,
-        null,
-        '0x3::sui_system::SuiSystemState',
-        null,
-        null
-    ] satisfies (string | null)[];
-    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
-    return (tx: Transaction) => tx.moveCall({
-        package: packageAddress,
-        module: 'navi_adapter',
-        function: 'withdraw_rbr_sui',
         arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
@@ -680,7 +394,7 @@ export interface BeginApproveSuiOptions {
 /**
  * Open an approval for the staked SUI reserve: learns the realized APR on-chain
  * and harvests the accrued growth through the unstake flow. Fold in any reserve
- * rewards with `harvest_reward`, then `end_approve`.
+ * rewards with `harvest_reward*`, then `end_approve`.
  */
 export function beginApproveSui(options: BeginApproveSuiOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam-navi';
@@ -815,6 +529,59 @@ export function harvestRewardDirect(options: HarvestRewardDirectOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface HarvestRewardDirectAArguments {
+    self: RawTransactionArgument<string>;
+    harvest: TransactionArgument;
+    storage: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rewardFund: RawTransactionArgument<string>;
+    globalConfig: RawTransactionArgument<string>;
+    rewardPool: RawTransactionArgument<string>;
+}
+export interface HarvestRewardDirectAOptions {
+    package?: string;
+    arguments: HarvestRewardDirectAArguments | [
+        self: RawTransactionArgument<string>,
+        harvest: TransactionArgument,
+        storage: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rewardFund: RawTransactionArgument<string>,
+        globalConfig: RawTransactionArgument<string>,
+        rewardPool: RawTransactionArgument<string>
+    ];
+    typeArguments: [
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Like `harvest_reward_direct` but for a reward that is coin A of the pinned
+ * `RewardCoin/CoinIn` pool (e.g. a vSUI emission on a SUI vault, where the
+ * canonical pool is `vSUI/SUI`, so the reward is A and CoinIn is B). Single hop A
+ * -> B; buffered below the redeem floor like the other routes.
+ */
+export function harvestRewardDirectA(options: HarvestRewardDirectAOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "harvest", "storage", "incentiveV3", "rewardFund", "globalConfig", "rewardPool"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'harvest_reward_direct_a',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface EndApproveArguments {
     self: RawTransactionArgument<string>;
     state: RawTransactionArgument<string>;
@@ -861,6 +628,285 @@ export function endApprove(options: EndApproveOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface AllocateToProtocolArguments {
+    self: RawTransactionArgument<string>;
+    state: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rebalanceRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface AllocateToProtocolOptions {
+    package?: string;
+    arguments: AllocateToProtocolArguments | [
+        self: RawTransactionArgument<string>,
+        state: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rebalanceRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Consume a rebalance request bound for NAVI and deposit its funds into the
+ * vault's account. Deposits are identical for staked and non-staked reserves.
+ */
+export function allocateToProtocol(options: AllocateToProtocolOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "state", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'allocate_to_protocol',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface WithdrawWdrArguments {
+    self: RawTransactionArgument<string>;
+    state: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    withdrawRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface WithdrawWdrOptions {
+    package?: string;
+    arguments: WithdrawWdrArguments | [
+        self: RawTransactionArgument<string>,
+        state: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        withdrawRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/** Fill a user withdraw request from a non-staked reserve (e.g. USDC). */
+export function withdrawWdr(options: WithdrawWdrOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "withdrawRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'withdraw_wdr',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface WithdrawRbrArguments {
+    self: RawTransactionArgument<string>;
+    state: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rebalanceRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface WithdrawRbrOptions {
+    package?: string;
+    arguments: WithdrawRbrArguments | [
+        self: RawTransactionArgument<string>,
+        state: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rebalanceRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Withdraw the requested amount from the NAVI reserve to fill a rebalance request,
+ * so funds can be moved from NAVI to another protocol (protocol->protocol and
+ * protocol->idle rebalances). Mirrors `withdraw_wdr` but settles a
+ * `RebalanceRequest`.
+ */
+export function withdrawRbr(options: WithdrawRbrOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'withdraw_rbr',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface WithdrawWdrSuiArguments {
+    self: RawTransactionArgument<string>;
+    state: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    withdrawRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface WithdrawWdrSuiOptions {
+    package?: string;
+    arguments: WithdrawWdrSuiArguments | [
+        self: RawTransactionArgument<string>,
+        state: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        withdrawRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Staked-reserve variant of `withdraw_wdr` for SUI: withdraws through the unstake
+ * flow.
+ */
+export function withdrawWdrSui(options: WithdrawWdrSuiOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x3::sui_system::SuiSystemState',
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "withdrawRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'withdraw_wdr_sui',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
+export interface WithdrawRbrSuiArguments {
+    self: RawTransactionArgument<string>;
+    state: RawTransactionArgument<string>;
+    oracle: RawTransactionArgument<string>;
+    storage: RawTransactionArgument<string>;
+    pool: RawTransactionArgument<string>;
+    incentiveV2: RawTransactionArgument<string>;
+    incentiveV3: RawTransactionArgument<string>;
+    rebalanceRequest: TransactionArgument;
+    av: TransactionArgument;
+}
+export interface WithdrawRbrSuiOptions {
+    package?: string;
+    arguments: WithdrawRbrSuiArguments | [
+        self: RawTransactionArgument<string>,
+        state: RawTransactionArgument<string>,
+        oracle: RawTransactionArgument<string>,
+        storage: RawTransactionArgument<string>,
+        pool: RawTransactionArgument<string>,
+        incentiveV2: RawTransactionArgument<string>,
+        incentiveV3: RawTransactionArgument<string>,
+        rebalanceRequest: TransactionArgument,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/**
+ * Staked-reserve variant of `withdraw_rbr` for SUI: withdraws through the unstake
+ * flow so NAVI's staked SUI reserve can also be rebalanced to another protocol or
+ * to idle. Mirrors `withdraw_wdr_sui` but settles a `RebalanceRequest`.
+ */
+export function withdrawRbrSui(options: WithdrawRbrSuiOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null,
+        null,
+        '0x2::clock::Clock',
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x3::sui_system::SuiSystemState',
+        null,
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self", "state", "oracle", "storage", "pool", "incentiveV2", "incentiveV3", "rebalanceRequest", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'withdraw_rbr_sui',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface WitnessTypeOptions {
     package?: string;
     arguments?: [
@@ -869,12 +915,41 @@ export interface WitnessTypeOptions {
         string
     ];
 }
+/** The witness type this adapter approves and consumes requests with. */
 export function witnessType(options: WitnessTypeOptions) {
     const packageAddress = options.package ?? '@local-pkg/sam-navi';
     return (tx: Transaction) => tx.moveCall({
         package: packageAddress,
         module: 'navi_adapter',
         function: 'witness_type',
+        typeArguments: options.typeArguments
+    });
+}
+export interface MinRewardRedeemArguments {
+    self: RawTransactionArgument<string>;
+}
+export interface MinRewardRedeemOptions {
+    package?: string;
+    arguments: MinRewardRedeemArguments | [
+        self: RawTransactionArgument<string>
+    ];
+    typeArguments: [
+        string,
+        string
+    ];
+}
+/** The configured minimum reward buffer required before redeeming + swapping. */
+export function minRewardRedeem(options: MinRewardRedeemOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-navi';
+    const argumentsTypes = [
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["self"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'navi_adapter',
+        function: 'min_reward_redeem',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
         typeArguments: options.typeArguments
     });
 }

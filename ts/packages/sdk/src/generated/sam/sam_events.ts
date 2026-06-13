@@ -1,6 +1,14 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Every event the package emits, all routed through `sam::event_wrapper` so
+ * indexers can subscribe to the single wrapper type. Vault events carry the
+ * `(CoinIn, SamCoin)` type names so one event stream serves every vault.
+ */
+
 import { MoveStruct, MoveTuple } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import * as type_name from './deps/std/type_name.js';
@@ -45,13 +53,16 @@ export const ProtocolWithdraw = new MoveStruct({ name: `${$moduleName}::Protocol
 export const Earnings = new MoveStruct({ name: `${$moduleName}::Earnings`, fields: {
         fee_taken: bcs.u64(),
         earnings_value: bcs.u64(),
-        earnings_coin: type_name.TypeName
+        earnings_coin: type_name.TypeName,
+        sam_coin: type_name.TypeName
     } });
 export const Rebalance = new MoveStruct({ name: `${$moduleName}::Rebalance`, fields: {
         from_protocols: bcs.vector(bcs.option(type_name.TypeName)),
         to_protocols: bcs.vector(bcs.option(type_name.TypeName)),
         amounts: bcs.vector(bcs.u64()),
-        rebalancer: bcs.Address
+        rebalancer: bcs.Address,
+        coin_in: type_name.TypeName,
+        sam_coin: type_name.TypeName
     } });
 export const NewState = new MoveStruct({ name: `${$moduleName}::NewState`, fields: {
         id: bcs.Address,

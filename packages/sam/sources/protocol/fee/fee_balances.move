@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Accrued-fee custody, split by source (deposit / withdraw / protocol) so each stream is separately
+/// observable on-chain; withdrawn together by the admin.
 module sam::fee_balances;
 
 use sui::balance::{Self, Balance};

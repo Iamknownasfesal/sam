@@ -1,6 +1,18 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Protocol approval cycle. `ProtocolRequest` is the hot potato every user action
+ * must run first: each registered adapter `approve_request`s it — reporting
+ * withdrawable liquidity, reserve depth, learned APR, and this cycle's harvested
+ * earnings — and `consume` releases it only when the approval set exactly matches
+ * the `ProtocolRegistry`. That guarantee is what lets deposit/withdraw/rebalance
+ * trust the resulting `ProtocolLiquidity` snapshot: no protocol can be skipped,
+ * stale, or double-counted.
+ */
+
 import { MoveStruct } from '../utils/index.js';
 import * as fixed18 from './deps/interest_math/fixed18.js';
 import * as type_name from './deps/std/type_name.js';

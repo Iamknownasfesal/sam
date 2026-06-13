@@ -10,6 +10,7 @@ suilend = { local = "../../../vendor/suilend" }
 liquid_staking = { local = "../../../vendor/liquid_staking" }
 Sam = { local = "../../sam" }
 SamApr = { local = "../apr" }
+SamAdapterCommon = { local = "../common" }
 InterestMath = { local = "../../libs/math" }
 
 [addresses]

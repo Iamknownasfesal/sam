@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Rebalance request hot potato: one funds movement of `amount` between a source (`from_witness`; idle
+/// when none) and a sink (`to_witness`; idle when none). The source adapter `fill`s it, the sink adapter
+/// `consume`s it (or `consume_idle` credits idle), and having no abilities it cannot be dropped half-way.
 module sam::rbr;
 
 use sam::sam_errors as errors;
@@ -119,4 +122,47 @@ public fun to_witness<CoinIn, SamCoin>(
 
 public fun amount<CoinIn, SamCoin>(request: &RebalanceRequest<CoinIn, SamCoin>): u64 {
     request.amount
+}
+
+// === Routing Macros ===
+// Every adapter package repeats the same PTB leg: walk the request vector, act on the requests bound to
+// its own witness, and pass the rest through. These macros hold that walk in one place; they expand at
+// the call site, so the adapters stay in their own packages with no runtime coupling.
+
+/// Consume each request whose SINK (`to_witness`) is `$witness` with `$allocate`; return the rest
+/// (other protocols' requests and idle-bound reclaims) untouched.
+public macro fun allocate_matching<$CoinIn, $SamCoin>(
+    $requests: vector<RebalanceRequest<$CoinIn, $SamCoin>>,
+    $witness: TypeName,
+    $allocate: |RebalanceRequest<$CoinIn, $SamCoin>|,
+): vector<RebalanceRequest<$CoinIn, $SamCoin>> {
+    let witness = $witness;
+    let requests = $requests;
+    let mut leftover = vector[];
+    requests.do!(|request| {
+        // Safe compare (no borrow): a reclaim request (to = None) falls through to `leftover`.
+        if (request.to_witness() == option::some(witness)) {
+            $allocate(request);
+        } else {
+            leftover.push_back(request);
+        };
+    });
+    leftover
+}
+
+/// Run `$fill` on each request whose SOURCE (`from_witness`) is `$witness` (moves and reclaims alike);
+/// pass the whole vector through for the next leg.
+public macro fun fill_matching<$CoinIn, $SamCoin>(
+    $requests: vector<RebalanceRequest<$CoinIn, $SamCoin>>,
+    $witness: TypeName,
+    $fill: |&mut RebalanceRequest<$CoinIn, $SamCoin>|,
+): vector<RebalanceRequest<$CoinIn, $SamCoin>> {
+    let witness = $witness;
+    let mut requests = $requests;
+    requests.do_mut!(|request| {
+        if (request.from_witness() == option::some(witness)) {
+            $fill(request);
+        };
+    });
+    requests
 }

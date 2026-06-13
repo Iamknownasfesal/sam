@@ -1,6 +1,16 @@
 /**************************************************************
  * THIS FILE IS GENERATED AND SHOULD NOT BE MANUALLY MODIFIED *
  **************************************************************/
+
+
+/**
+ * Package-version gating. The shared `AV` object holds the set of package versions
+ * currently allowed to serve; every entry point exchanges it for an
+ * `AllowedVersions` snapshot and asserts its own compiled `PACKAGE_VERSION` is in
+ * the set, so superseded packages stop working the moment the admin removes their
+ * version after an upgrade.
+ */
+
 import { MoveStruct, MoveTuple, normalizeMoveArguments, type RawTransactionArgument } from '../utils/index.js';
 import { bcs } from '@mysten/sui/bcs';
 import { type Transaction, type TransactionArgument } from '@mysten/sui/transactions';

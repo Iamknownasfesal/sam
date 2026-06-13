@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Fesal
 // SPDX-License-Identifier: LicenseRef-SAM-1.0
 
+/// Package-version gating. The shared `AV` object holds the set of package versions currently allowed
+/// to serve; every entry point exchanges it for an `AllowedVersions` snapshot and asserts its own
+/// compiled `PACKAGE_VERSION` is in the set, so superseded packages stop working the moment the admin
+/// removes their version after an upgrade.
 #[allow(implicit_const_copy)]
 module sam::sam_allowed_versions;
 

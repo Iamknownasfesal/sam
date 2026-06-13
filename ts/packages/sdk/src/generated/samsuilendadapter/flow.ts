@@ -275,6 +275,56 @@ export function approveSuilendSui(options: ApproveSuilendSuiOptions) {
         typeArguments: options.typeArguments
     });
 }
+export interface ApproveSuilendSuiLstArguments {
+    state: RawTransactionArgument<string>;
+    ptr: TransactionArgument;
+    suilend: RawTransactionArgument<string>;
+    lendingMarket: RawTransactionArgument<string>;
+    lstInfo: RawTransactionArgument<string>;
+    av: TransactionArgument;
+}
+export interface ApproveSuilendSuiLstOptions {
+    package?: string;
+    arguments: ApproveSuilendSuiLstArguments | [
+        state: RawTransactionArgument<string>,
+        ptr: TransactionArgument,
+        suilend: RawTransactionArgument<string>,
+        lendingMarket: RawTransactionArgument<string>,
+        lstInfo: RawTransactionArgument<string>,
+        av: TransactionArgument
+    ];
+    typeArguments: [
+        string,
+        string,
+        string
+    ];
+}
+/**
+ * Approve the staked-SUI Suilend reserve and harvest its LST emission (e.g. sSUI):
+ * snapshot + base growth, then claim the reward, redeem it to SUI and fold it
+ * directly (no swap, the vault coin is SUI).
+ */
+export function approveSuilendSuiLst(options: ApproveSuilendSuiLstOptions) {
+    const packageAddress = options.package ?? '@local-pkg/sam-suilend';
+    const argumentsTypes = [
+        null,
+        null,
+        null,
+        null,
+        null,
+        '0x3::sui_system::SuiSystemState',
+        '0x2::clock::Clock',
+        null
+    ] satisfies (string | null)[];
+    const parameterNames = ["state", "ptr", "suilend", "lendingMarket", "lstInfo", "av"];
+    return (tx: Transaction) => tx.moveCall({
+        package: packageAddress,
+        module: 'flow',
+        function: 'approve_suilend_sui_lst',
+        arguments: normalizeMoveArguments(options.arguments, argumentsTypes, parameterNames),
+        typeArguments: options.typeArguments
+    });
+}
 export interface AllocateSuilendArguments {
     state: RawTransactionArgument<string>;
     requests: TransactionArgument;
