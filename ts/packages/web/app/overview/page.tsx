@@ -106,7 +106,7 @@ export default function OverviewPage() {
 
       {isError && (
         <div className="border-y border-[var(--color-down)]/30 bg-[var(--color-down)]/10 px-6 py-2 text-center text-xs text-[var(--color-down)]">
-          Live data is temporarily unavailable — figures may be outdated. Please refresh in a moment.
+          Live data is temporarily unavailable. Figures may be outdated. Please refresh in a moment.
         </div>
       )}
 
@@ -165,10 +165,10 @@ export default function OverviewPage() {
               )}
             </div>
 
-            <p className="reveal mt-5 max-w-md text-xs uppercase leading-relaxed tracking-wide text-[var(--color-muted)]" style={{ animationDelay: '210ms' }}>
+            <p className="reveal mt-5 max-w-md text-sm leading-relaxed text-[var(--color-muted)]" style={{ animationDelay: '210ms' }}>
               One liquidity engine routing capital across {list.length || '—'} smart{' '}
               {list.length === 1 ? 'asset' : 'assets'}, {groups.length || '—'} lending protocols and{' '}
-              {yieldSourceCount || '—'} yield sources — rebalanced continuously toward the best risk-adjusted yield.
+              {yieldSourceCount || '—'} yield sources, rebalanced continuously toward the best risk-adjusted yield.
             </p>
           </div>
 

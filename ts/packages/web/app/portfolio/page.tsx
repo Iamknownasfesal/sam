@@ -85,7 +85,7 @@ export default function PortfolioPage() {
         <h1 className="reveal text-2xl font-semibold tracking-tight">PORTFOLIO</h1>
         {vaultsError && (
           <div className="mt-4 rounded-md border border-[var(--color-down)]/30 bg-[var(--color-down)]/10 px-4 py-2.5 text-xs text-[var(--color-down)]">
-            Live data is temporarily unavailable — your positions and balances may not show correctly. Please refresh in a moment.
+            Live data is temporarily unavailable. Your positions and balances may not show correctly. Please refresh in a moment.
           </div>
         )}
 

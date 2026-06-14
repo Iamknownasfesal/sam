@@ -68,7 +68,7 @@ export default function TokenDetailPage() {
               {vault.rewards && vault.rewards.length > 0 && (
                 <div
                   className="ml-auto hidden sm:flex items-center gap-1"
-                  title={`Liquidity rewards (${vault.rewards.join(', ')}) are auto-harvested and swapped to ${underlyingSymbol(vault)} — already counted in the APY`}
+                  title={`Liquidity rewards (${vault.rewards.join(', ')}) are auto-harvested and swapped to ${underlyingSymbol(vault)}, already counted in the APY`}
                 >
                   {vault.rewards.map((r, i) => (
                     <TokenIcon
@@ -213,8 +213,8 @@ function AllocationCard({ a, vault }: { a: Allocation; vault: Vault }) {
                 key={r}
                 title={
                   native
-                    ? `${r} liquidity rewards are auto-harvested — already counted in the APY`
-                    : `${r} liquidity rewards are auto-harvested and swapped to ${underlying} — already counted in the APY`
+                    ? `${r} liquidity rewards are auto-harvested, already counted in the APY`
+                    : `${r} liquidity rewards are auto-harvested and swapped to ${underlying}, already counted in the APY`
                 }
                 className="flex items-center gap-1 rounded-full bg-[var(--color-surface-2)] px-1.5 py-1 ring-1 ring-[var(--color-border)]"
               >

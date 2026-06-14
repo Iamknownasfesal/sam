@@ -77,7 +77,7 @@ export default function EarnPage() {
               {isLoading && <div className="px-6 py-8 text-[var(--color-muted)]">Loading…</div>}
               {isError && !isLoading && (
                 <div className="px-6 py-8 text-sm text-[var(--color-down)]">
-                  Couldn’t load vaults — the data service is temporarily unavailable. Please refresh in a moment.
+                  Couldn’t load vaults. The data service is temporarily unavailable. Please refresh in a moment.
                 </div>
               )}
             </div>

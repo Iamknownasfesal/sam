@@ -25,7 +25,7 @@ export default function LandingPage() {
 
       {isError && (
         <div className="bg-[var(--color-down)]/10 border-y border-[var(--color-down)]/30 px-6 py-2 text-center text-xs text-[var(--color-down)]">
-          Live data is temporarily unavailable — figures may be outdated. Please refresh in a moment.
+          Live data is temporarily unavailable. Figures may be outdated. Please refresh in a moment.
         </div>
       )}
 
@@ -43,7 +43,7 @@ export default function LandingPage() {
               <br />
               <span className="text-[var(--color-accent)]">ZERO HASSLE.</span>
             </h1>
-            <p className="reveal mt-7 max-w-md text-xs leading-relaxed text-[var(--color-muted)] uppercase" style={{ animationDelay: '160ms' }}>
+            <p className="reveal mt-7 max-w-md text-sm leading-relaxed text-[var(--color-muted)]" style={{ animationDelay: '160ms' }}>
               An intelligent liquidity engine that automatically allocates assets to the most profitable
               protocols, maximizing yield while preserving liquidity.
             </p>

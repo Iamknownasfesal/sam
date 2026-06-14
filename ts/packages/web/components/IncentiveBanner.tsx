@@ -22,7 +22,7 @@ export function IncentiveBanner({ vault }: { vault: Vault }) {
           </div>
           <div className="mt-1 text-sm text-[var(--color-fg)]">
             <span className="font-semibold text-[var(--color-accent)]">+{fmtPct(inc.aprBoost)}</span>{' '}
-            boosted APR — {fmtAmount(inc.perDay)} {underlying}/day vesting into the vault through {ends}.
+            boosted APR. {fmtAmount(inc.perDay)} {underlying}/day vesting into the vault through {ends}.
           </div>
         </div>
         <div className="text-right text-xs text-[var(--color-muted)]">

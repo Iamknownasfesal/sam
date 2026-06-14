@@ -61,7 +61,7 @@ function RevenueSection() {
 
       {isError && (
         <p className="mt-4 text-xs text-[var(--color-down)]">
-          Revenue data is temporarily unavailable — please refresh in a moment.
+          Revenue data is temporarily unavailable. Please refresh in a moment.
         </p>
       )}
 
@@ -227,7 +227,7 @@ function AllocationsSection() {
       </div>
 
       {isError && (
-        <p className="mt-4 text-xs text-[var(--color-down)]">Allocation data is temporarily unavailable — please refresh in a moment.</p>
+        <p className="mt-4 text-xs text-[var(--color-down)]">Allocation data is temporarily unavailable. Please refresh in a moment.</p>
       )}
 
       {!isLoading && totalUsd > 0 && (
