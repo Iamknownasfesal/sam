@@ -102,6 +102,50 @@ export interface Quote {
   price: number;
 }
 
+/** An amount expressed three ways: base units (string, exact), underlying tokens, and USD. */
+export interface RevenueAmount {
+  base: string;
+  underlying: number;
+  usd: number;
+}
+
+export interface FeeRates {
+  performanceBps: number;
+  withdrawBps: number;
+  depositBps: number;
+}
+
+export interface VaultRevenue {
+  id: string;
+  symbol: string;
+  underlyingSymbol: string;
+  decimals: number;
+  priceUsd: number;
+  feeRates: FeeRates;
+  /** Cumulative, from indexed on-chain events. */
+  lifetime: {
+    performanceFees: RevenueAmount;
+    yieldToDepositors: RevenueAmount;
+    harvests: number;
+    withdrawFees: RevenueAmount;
+    depositFees: RevenueAmount;
+  };
+  /** Live on-chain fee balances not yet withdrawn (exact, all sources). */
+  accrued: {
+    protocol: RevenueAmount;
+    withdraw: RevenueAmount;
+    deposit: RevenueAmount;
+    total: RevenueAmount;
+  };
+}
+
+export interface Revenue {
+  feeRates: FeeRates;
+  totals: { performanceFeesUsd: number; yieldToDepositorsUsd: number; accruedUsd: number; harvests: number };
+  vaults: VaultRevenue[];
+  updatedAt: number;
+}
+
 async function get<T>(path: string): Promise<T> {
   // Bound every read so a slow/hung API surfaces as an error (react-query -> isError) instead of spinning.
   const res = await fetch(`${API_URL}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
@@ -134,6 +178,7 @@ export const api = {
       `/api/users/${address}/activity?limit=${limit}${before ? `&before=${before}` : ''}`,
     ),
   tokens: () => get<Token[]>('/api/tokens'),
+  revenue: () => get<Revenue>('/api/revenue'),
   quote: (vaultId: string, side: 'buy' | 'redeem', amount: string) =>
     post<Quote>('/api/quote', { vaultId, side, amount }),
   txBuy: (vaultId: string, amount: string, sender: string) =>

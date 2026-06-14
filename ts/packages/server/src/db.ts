@@ -111,6 +111,21 @@ export class IndexerDb {
     return rows.map(rowToActivity);
   }
 
+  /** Lifetime fee + value totals per event kind for a vault, summed in SQL (base units, as strings).
+   * `feeSum` = sum of fee_taken; `valueSum` = sum of coin_in_amount (for earnings this is earnings_value). */
+  revenue(vaultId: string): { kind: string; feeSum: string; valueSum: string; count: number }[] {
+    const rows = this.db
+      .query(
+        `SELECT kind,
+                CAST(COALESCE(SUM(CAST(fee_taken AS INTEGER)), 0) AS TEXT)      AS fee_sum,
+                CAST(COALESCE(SUM(CAST(coin_in_amount AS INTEGER)), 0) AS TEXT) AS value_sum,
+                COUNT(*) AS n
+         FROM events WHERE vault_id = $v GROUP BY kind`,
+      )
+      .all({ $v: vaultId }) as any[];
+    return rows.map((r) => ({ kind: r.kind, feeSum: String(r.fee_sum), valueSum: String(r.value_sum), count: Number(r.n) }));
+  }
+
   getMeta(key: string): string | null {
     const row = this.db.query(`SELECT value FROM meta WHERE key = $k`).get({ $k: key }) as any;
     return row?.value ?? null;

@@ -43,6 +43,10 @@ export function useVaults() {
   return useQuery({ queryKey: ['vaults'], queryFn: api.vaults, refetchInterval: 15000 });
 }
 
+export function useRevenue() {
+  return useQuery({ queryKey: ['revenue'], queryFn: api.revenue, refetchInterval: 30000 });
+}
+
 export function useHistory(id: string, range: string) {
   return useQuery({ queryKey: ['history', id, range], queryFn: () => api.history(id, range) });
 }

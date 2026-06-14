@@ -118,6 +118,21 @@ export class SamClient {
     };
   }
 
+  /** Accrued (not-yet-withdrawn) protocol fee balances held on-chain, split by source, in CoinIn base
+   * units. Ground truth for what the protocol can currently withdraw; cumulative revenue is summed from
+   * the Earnings/Withdraw events instead (this reflects only what hasn't been swept yet). */
+  async getFeeBalances(id: string): Promise<{ deposit: bigint; withdraw: bigint; protocol: bigint }> {
+    const vault = this.vault(id);
+    const innerId = await this.innerStateId(vault);
+    const obj = await this.sui.getObject({ id: innerId, options: { showContent: true } });
+    const content = obj.data?.content;
+    if (!content || content.dataType !== 'moveObject') throw new Error('inner state has no content');
+    const wrapper = content.fields as Record<string, any>;
+    const f = (wrapper.value?.fields ?? wrapper) as Record<string, any>;
+    const fees = (f.fees?.fields ?? {}) as Record<string, unknown>;
+    return { deposit: num(fees.deposit), withdraw: num(fees.withdraw), protocol: num(fees.protocol) };
+  }
+
   /** Per-protocol allocations + learned APR, read straight from the adapter objects. */
   async getAllocations(id: string): Promise<ProtocolAllocation[]> {
     const vault = this.vault(id);

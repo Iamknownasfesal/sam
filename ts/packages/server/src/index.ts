@@ -184,6 +184,50 @@ function incentiveSummary(
   };
 }
 
+/** Revenue / transparency summary for one vault: lifetime fees + value created (from indexed on-chain
+ * events) and the currently-accrued (claimable) fee balances (live on-chain), in base / underlying / USD. */
+async function revenueSummary(id: string) {
+  const info = await sam.getVaultInfo(id);
+  const sym = symbolOf(info.coinType, info.symbol);
+  const [accrued, underlyingUsd] = await Promise.all([
+    sam.getFeeBalances(id).catch(() => ({ deposit: 0n, withdraw: 0n, protocol: 0n })),
+    prices.usd(sym),
+  ]);
+  const scale = 10 ** info.decimals;
+  const amt = (base: string | bigint) => {
+    const underlying = Number(base) / scale;
+    return { base: base.toString(), underlying, usd: underlying * underlyingUsd };
+  };
+  const byKind = Object.fromEntries(db.revenue(id).map((r) => [r.kind, r]));
+  const k = (kind: string) => byKind[kind] ?? { feeSum: '0', valueSum: '0', count: 0 };
+  const earnings = k('earnings');
+  const accruedTotal = accrued.protocol + accrued.withdraw + accrued.deposit;
+  return {
+    id: info.vaultId,
+    symbol: info.symbol,
+    underlyingSymbol: sym,
+    decimals: info.decimals,
+    priceUsd: underlyingUsd,
+    feeRates: { performanceBps: info.fees.protocolBps, withdrawBps: info.fees.withdrawBps, depositBps: info.fees.depositBps },
+    // Lifetime, summed from indexed Earnings/Withdraw/Deposit events (performance fee + value distributed
+    // to depositors are exact; withdraw/deposit fee totals only count the idle-served legs).
+    lifetime: {
+      performanceFees: amt(earnings.feeSum),
+      yieldToDepositors: amt(earnings.valueSum),
+      harvests: earnings.count,
+      withdrawFees: amt(k('withdraw').feeSum),
+      depositFees: amt(k('deposit').feeSum),
+    },
+    // Live on-chain fee balances not yet withdrawn by the admin (exact, all fee sources).
+    accrued: {
+      protocol: amt(accrued.protocol),
+      withdraw: amt(accrued.withdraw),
+      deposit: amt(accrued.deposit),
+      total: amt(accruedTotal),
+    },
+  };
+}
+
 // --- app ------------------------------------------------------------------
 
 // In-memory fixed-window rate limiter for the tx-building endpoints (per IP).
@@ -297,6 +341,24 @@ const app = new Elysia()
   .get('/api/vaults', async () => {
     const ids = sam.vaults().map((v) => v.id);
     return Promise.all(ids.map(vaultSummary));
+  })
+
+  // Protocol revenue / transparency: lifetime fees + value created for depositors (from indexed on-chain
+  // events) and the currently-accrued (claimable) fee balances (live on-chain).
+  .get('/api/revenue', async () => {
+    const vaults = await Promise.all(sam.vaults().map((v) => revenueSummary(v.id)));
+    const sum = (sel: (r: (typeof vaults)[number]) => number) => vaults.reduce((a, r) => a + sel(r), 0);
+    return {
+      feeRates: vaults[0]?.feeRates ?? { performanceBps: 0, withdrawBps: 0, depositBps: 0 },
+      totals: {
+        performanceFeesUsd: sum((r) => r.lifetime.performanceFees.usd),
+        yieldToDepositorsUsd: sum((r) => r.lifetime.yieldToDepositors.usd),
+        accruedUsd: sum((r) => r.accrued.total.usd),
+        harvests: vaults.reduce((a, r) => a + r.lifetime.harvests, 0),
+      },
+      vaults,
+      updatedAt: Date.now(),
+    };
   })
 
   // Single vault detail (token detail page).

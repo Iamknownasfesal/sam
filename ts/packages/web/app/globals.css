@@ -144,6 +144,16 @@ body {
   .float-slow { animation: none; }
 }
 
+/* ── "live" status dot: a soft expanding ping behind a solid core ───── */
+@keyframes pulse-dot {
+  0% { transform: scale(0.6); opacity: 0.7; }
+  70%, 100% { transform: scale(2.2); opacity: 0; }
+}
+.pulse-dot { animation: pulse-dot 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot { animation: none; }
+}
+
 /* ── scroll-triggered reveal (IntersectionObserver toggles .in-view) ── */
 .reveal-scroll {
   opacity: 0;
