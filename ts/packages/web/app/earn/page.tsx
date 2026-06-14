@@ -14,7 +14,7 @@ import { fmtAmount, fmtCompactUsd, fmtPct, fmtUsd } from '@/lib/format';
 const COLS = 'grid-cols-[40px_1.7fr_1fr_1fr_0.9fr_0.9fr_0.9fr_1fr]';
 
 export default function EarnPage() {
-  const { data: vaults, isLoading } = useVaults();
+  const { data: vaults, isLoading, isError } = useVaults();
 
   return (
     <main className="relative min-h-screen">
@@ -68,13 +68,18 @@ export default function EarnPage() {
                 <span>LST TOKEN</span>
                 <span>PRICE</span>
                 <span>TVL</span>
-                <span>24H APY</span>
+                <span>EST. APY</span>
                 <span>7D APY</span>
                 <span>30D APY</span>
                 <span className="text-right">YIELD SOURCES</span>
               </div>
               {vaults?.map((v, i) => <AssetRow key={v.id} v={v} i={i + 1} />)}
               {isLoading && <div className="px-6 py-8 text-[var(--color-muted)]">Loading…</div>}
+              {isError && !isLoading && (
+                <div className="px-6 py-8 text-sm text-[var(--color-down)]">
+                  Couldn’t load vaults — the data service is temporarily unavailable. Please refresh in a moment.
+                </div>
+              )}
             </div>
           </div>
         </div>

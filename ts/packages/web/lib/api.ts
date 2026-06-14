@@ -10,10 +10,10 @@ export interface ApyStats {
 }
 
 export interface Allocation {
-  /** Key: 'scallop' | 'suilend:<market>' | 'navi' | 'current'. */
+  /** Key: 'scallop' | 'suilend:<market>' | 'navi'. */
   protocol: string;
   /** Base protocol. */
-  protocolKind: 'scallop' | 'suilend' | 'navi' | 'current';
+  protocolKind: 'scallop' | 'suilend' | 'navi';
   /** Suilend market id ('main'|'ember'|'matrixdock'), or null. */
   market: string | null;
   /** Display label, e.g. 'Suilend (Ember)'. */
@@ -103,7 +103,8 @@ export interface Quote {
 }
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { cache: 'no-store' });
+  // Bound every read so a slow/hung API surfaces as an error (react-query -> isError) instead of spinning.
+  const res = await fetch(`${API_URL}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`${path} -> ${res.status}`);
   return res.json() as Promise<T>;
 }
@@ -113,6 +114,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) throw new Error(`${path} -> ${res.status}: ${await res.text()}`);
   return res.json() as Promise<T>;

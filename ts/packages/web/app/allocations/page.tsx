@@ -17,7 +17,6 @@ const COLOR: Record<string, string> = {
   scallop: '#34d399',
   suilend: '#60a5fa',
   navi: '#c084fc',
-  current: '#38bdf8',
 };
 const colorOf = (kind: string) => COLOR[kind] ?? '#7c7c7c';
 
@@ -66,7 +65,6 @@ const PROTOCOL_NAME: Record<string, string> = {
   scallop: 'Scallop',
   suilend: 'Suilend',
   navi: 'NAVI',
-  current: 'Current',
 };
 
 function groupByProtocol(positions: Position[]): ProtocolGroup[] {

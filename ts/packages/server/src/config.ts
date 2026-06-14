@@ -19,6 +19,16 @@ export interface ServerConfig {
   /** Max requests per window per IP on the tx-building endpoints (0 disables). */
   rateLimitMax: number;
   rateLimitWindowMs: number;
+  /** Optional webhook (Slack-compatible {text}) for keeper failure / low-gas alerts. */
+  alertWebhook: string;
+  /** Alert + flag the keeper signer below this SUI balance. */
+  keeperMinGasSui: number;
+  /** Per-vault rebalance attempts before giving up for the tick. */
+  keeperRetries: number;
+  /** Gas budget for a rebalance tx (it can touch every protocol), in MIST. */
+  keeperGasBudget: number;
+  /** /health reports degraded (non-200) when the newest indexer snapshot is older than this, ms. */
+  healthMaxIndexerLagMs: number;
 }
 
 const env = (k: string, d: string) => process.env[k] ?? d;
@@ -45,4 +55,9 @@ export const config: ServerConfig = {
   corsOrigin: corsOrigin(),
   rateLimitMax: Number(env('SAM_RATELIMIT_MAX', '60')),
   rateLimitWindowMs: Number(env('SAM_RATELIMIT_WINDOW_MS', '60000')),
+  alertWebhook: env('SAM_ALERT_WEBHOOK', ''),
+  keeperMinGasSui: Number(env('SAM_KEEPER_MIN_GAS', '1')),
+  keeperRetries: Number(env('SAM_KEEPER_RETRIES', '3')),
+  keeperGasBudget: Number(env('SAM_KEEPER_GAS_BUDGET', '600000000')),
+  healthMaxIndexerLagMs: Number(env('SAM_HEALTH_MAX_LAG_MS', '900000')),
 };

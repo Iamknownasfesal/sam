@@ -10,12 +10,51 @@ import { Keeper, loadKeeperSigner } from './keeper.js';
 import { ProtocolRates } from './rates.js';
 import { SuilendApr } from './suilendApr.js';
 
+const startedAt = Date.now();
 const sam = new SamClient({ network: config.network });
 const db = new IndexerDb(config.dbPath);
 const prices = new PythPriceProvider();
 const protocolRates = new ProtocolRates();
 const suilendApr = new SuilendApr(sam, prices);
 const indexer = new Indexer(sam, db, prices, protocolRates);
+
+// --- input validation -----------------------------------------------------
+
+const VAULT_IDS = new Set(sam.vaults().map((v) => v.id));
+
+/** A client-facing error: its message is safe to return (4xx); 500s are masked. */
+class ClientError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function assertVault(id: string): void {
+  if (!VAULT_IDS.has(id)) throw new ClientError(404, 'unknown vault');
+}
+/** Parse a positive integer base-unit amount; rejects empty/negative/decimal/non-numeric. */
+function parseAmount(s: string): bigint {
+  if (typeof s !== 'string' || !/^\d+$/.test(s)) throw new ClientError(400, 'amount must be a positive integer string');
+  const n = BigInt(s);
+  if (n <= 0n) throw new ClientError(400, 'amount must be greater than 0');
+  return n;
+}
+function assertSuiAddress(a: string): void {
+  if (typeof a !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(a)) throw new ClientError(400, 'invalid sui address');
+}
+
+/** Newest indexer snapshot age across all vaults (ms), or null if none yet. */
+function indexerLagMs(): number | null {
+  let newest = 0;
+  for (const id of VAULT_IDS) {
+    const ts = db.latest(id)?.ts ?? 0;
+    if (ts > newest) newest = ts;
+  }
+  return newest ? Date.now() - newest : null;
+}
 
 if (config.runIndexer) indexer.start(config.pollIntervalMs);
 
@@ -149,9 +188,15 @@ function incentiveSummary(
 
 // In-memory fixed-window rate limiter for the tx-building endpoints (per IP).
 const hits = new Map<string, { n: number; reset: number }>();
+let lastSweep = 0;
 function rateLimited(ip: string): boolean {
   if (config.rateLimitMax <= 0) return false;
   const now = Date.now();
+  // Evict expired windows periodically so a spray of unique IPs can't grow the map unbounded.
+  if (now - lastSweep > config.rateLimitWindowMs) {
+    for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+    lastSweep = now;
+  }
   const e = hits.get(ip);
   if (!e || e.reset < now) {
     hits.set(ip, { n: 1, reset: now + config.rateLimitWindowMs });
@@ -165,8 +210,23 @@ const app = new Elysia()
   .use(cors({ origin: config.corsOrigin }))
   .use(swagger({ path: '/docs', documentation: { info: { title: 'SAM API', version: '0.1.0' } } }))
   .onError(({ error, code, set }) => {
-    set.status = code === 'NOT_FOUND' ? 404 : 500;
-    return { error: error instanceof Error ? error.message : String(error) };
+    // Client errors (validation / unknown vault) carry a safe message; everything else is masked so we
+    // never leak RPC urls, object ids, or stack traces to callers (they're logged server-side).
+    if (error instanceof ClientError) {
+      set.status = error.statusCode;
+      return { error: error.message };
+    }
+    if (code === 'VALIDATION') {
+      set.status = 400;
+      return { error: 'invalid request' };
+    }
+    if (code === 'NOT_FOUND') {
+      set.status = 404;
+      return { error: 'not found' };
+    }
+    set.status = 500;
+    console.error('[api] 500:', error instanceof Error ? (error.stack ?? error.message) : String(error));
+    return { error: 'internal error' };
   })
   .onBeforeHandle(({ request, path, set }) => {
     if (!path.startsWith('/api/tx/')) return;
@@ -179,21 +239,44 @@ const app = new Elysia()
       return { error: 'Rate limit exceeded' };
     }
   })
-  .get('/health', () => ({ ok: true, network: config.network, indexer: config.runIndexer }))
+  // Liveness + degradation probe: returns 503 when a subsystem is unhealthy so an uptime monitor pages.
+  // Degraded if the indexer has fallen behind, or the keeper hasn't ticked within ~2 intervals, or is low on gas.
+  .get('/health', ({ set }) => {
+    const reasons: string[] = [];
+    const uptime = Date.now() - startedAt;
+    if (config.runIndexer) {
+      const lag = indexerLagMs();
+      if (lag == null) {
+        if (uptime > config.pollIntervalMs * 3) reasons.push('indexer: no snapshots');
+      } else if (lag > config.healthMaxIndexerLagMs) {
+        reasons.push(`indexer: stale ${Math.round(lag / 1000)}s`);
+      }
+    }
+    const ks = keeper?.getStatus();
+    if (ks?.running) {
+      if (ks.lastTickAt && Date.now() - ks.lastTickAt > config.keeperIntervalMs * 2) reasons.push('keeper: stalled');
+      if (ks.lowGas) reasons.push('keeper: low gas');
+      const broken = Object.entries(ks.vaults).filter(([, v]) => v.consecutiveFailures >= config.keeperRetries);
+      if (broken.length) reasons.push(`keeper: failing ${broken.map(([id]) => id).join(',')}`);
+    }
+    const ok = reasons.length === 0;
+    if (!ok) set.status = 503;
+    return { ok, network: config.network, indexer: config.runIndexer, reasons };
+  })
 
-  // Operational status for monitoring: keeper health, signer gas, on-chain version registry.
+  // Operational status for monitoring: keeper health, signer gas, indexer lag, paused vaults, version registry.
   .get('/status', async () => {
     const ks = keeper?.getStatus() ?? null;
-    let gas: number | null = null;
     let allowedVersions: string[] | null = null;
+    let paused: Record<string, boolean> | null = null;
     try {
-      if (ks) {
-        const b = await sam.sui.getBalance({ owner: ks.address, coinType: '0x2::sui::SUI' });
-        gas = Number(b.totalBalance) / 1e9;
-      }
       const av = await sam.sui.getObject({ id: sam.config.allowedVersions, options: { showContent: true } });
       const c = (av.data?.content as { fields?: { allowed_versions?: { fields?: { contents?: string[] } } } })?.fields;
       allowedVersions = c?.allowed_versions?.fields?.contents ?? null;
+      const entries = await Promise.all(
+        sam.vaults().map(async (v) => [v.id, (await sam.getVaultState(v.id)).paused] as const),
+      );
+      paused = Object.fromEntries(entries);
     } catch {
       // best-effort; leave nulls
     }
@@ -201,7 +284,10 @@ const app = new Elysia()
       ok: true,
       network: config.network,
       now: Date.now(),
-      keeper: ks ? { ...ks, gasSui: gas } : { running: false },
+      indexerLagMs: indexerLagMs(),
+      paused,
+      // keeper status now carries gasSui / lowGas / lastSuccessAt / consecutiveFailures per vault.
+      keeper: ks ?? { running: false },
       allowedVersions,
       packages: sam.config.packages,
     };
@@ -217,6 +303,7 @@ const app = new Elysia()
   .get(
     '/api/vaults/:id',
     async ({ params }) => {
+      assertVault(params.id);
       const summary = await vaultSummary(params.id);
       return { ...summary, holders: null }; // total holders needs a coin indexer; exposed as null for now
     },
@@ -227,6 +314,7 @@ const app = new Elysia()
   .get(
     '/api/vaults/:id/history',
     ({ params, query }) => {
+      assertVault(params.id);
       const now = Date.now();
       const ranges: Record<string, number> = {
         '24h': 24 * 3600e3,
@@ -255,6 +343,7 @@ const app = new Elysia()
   .get(
     '/api/vaults/:id/activity',
     ({ params, query }) => {
+      assertVault(params.id);
       const limit = Math.min(Number(query.limit ?? 50) || 50, 200);
       const before = query.before ? Number(query.before) : undefined;
       return db.activity(params.id, limit, before).map(activityDto);
@@ -300,7 +389,8 @@ const app = new Elysia()
   .post(
     '/api/quote',
     async ({ body }) => {
-      const amount = BigInt(body.amount);
+      assertVault(body.vaultId);
+      const amount = parseAmount(body.amount);
       const q =
         body.side === 'buy'
           ? await sam.quoteBuy(body.vaultId, amount)
@@ -326,7 +416,9 @@ const app = new Elysia()
   .post(
     '/api/tx/buy',
     async ({ body }) => {
-      const tx = await sam.buildBuyTx(body.vaultId, BigInt(body.amount), body.sender);
+      assertVault(body.vaultId);
+      assertSuiAddress(body.sender);
+      const tx = await sam.buildBuyTx(body.vaultId, parseAmount(body.amount), body.sender);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
     },
@@ -339,11 +431,13 @@ const app = new Elysia()
   .post(
     '/api/tx/redeem',
     async ({ body }) => {
+      assertVault(body.vaultId);
+      assertSuiAddress(body.sender);
       const vault = sam.vault(body.vaultId);
       const coins = await sam.sui.getCoins({ owner: body.sender, coinType: vault.samCoinType });
       const ids = coins.data.map((c) => c.coinObjectId);
-      if (!ids.length) throw new Error('no samCoin balance for sender');
-      const amount = body.amount != null ? BigInt(body.amount) : undefined;
+      if (!ids.length) throw new ClientError(400, 'no samCoin balance for sender');
+      const amount = body.amount != null ? parseAmount(body.amount) : undefined;
       const tx = await sam.buildRedeemTx(body.vaultId, ids, body.sender, amount);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };
@@ -361,6 +455,8 @@ const app = new Elysia()
   .post(
     '/api/tx/rebalance',
     async ({ body }) => {
+      assertVault(body.vaultId);
+      assertSuiAddress(body.sender);
       const tx = await sam.buildRebalanceTx(body.vaultId, body.sender);
       const bytes = await tx.build({ client: sam.sui });
       return { txBytes: Buffer.from(bytes).toString('base64') };

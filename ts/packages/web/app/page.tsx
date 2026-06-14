@@ -12,14 +12,22 @@ import { useVaults } from '@/lib/hooks';
 import { fmtCompactUsd, fmtPct } from '@/lib/format';
 
 export default function LandingPage() {
-  const { data: vaults } = useVaults();
+  const { data: vaults, isError } = useVaults();
   const tvl = vaults?.reduce((a, v) => a + v.tvlUsd, 0) ?? 0;
   const topApy = vaults?.reduce((a, v) => Math.max(a, v.apy.current), 0) ?? 0;
+  // Distinct yield sources across all vaults (don't hardcode a count that silently lies on add/remove).
+  const yieldSourceCount = new Set(vaults?.flatMap((v) => v.yieldSources) ?? []).size;
 
   return (
     <main className="relative min-h-screen">
       <Backdrop variant="hero" />
       <Header />
+
+      {isError && (
+        <div className="bg-[var(--color-down)]/10 border-y border-[var(--color-down)]/30 px-6 py-2 text-center text-xs text-[var(--color-down)]">
+          Live data is temporarily unavailable — figures may be outdated. Please refresh in a moment.
+        </div>
+      )}
 
       {/* hero */}
       <section className="max-w-6xl mx-auto px-6 sm:px-10 pt-14 sm:pt-24 pb-20">
@@ -73,7 +81,7 @@ export default function LandingPage() {
             <CountUp value={vaults?.length ?? 0} decimals={0} />
           </Stat>
           <Stat label="YIELD SOURCES">
-            <CountUp value={3} decimals={0} />
+            <CountUp value={yieldSourceCount || 3} decimals={0} />
           </Stat>
         </div>
 

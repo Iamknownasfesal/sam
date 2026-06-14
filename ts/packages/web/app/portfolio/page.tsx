@@ -31,7 +31,7 @@ export default function PortfolioPage() {
   const account = useCurrentAccount();
   const address = account?.address;
   const openWallet = useWalletModal();
-  const { data: vaults } = useVaults();
+  const { data: vaults, isError: vaultsError } = useVaults();
   const { data: activity } = useUserActivity(address);
 
   const ids = (vaults ?? []).map((v) => v.samCoinType).join(',');
@@ -83,6 +83,11 @@ export default function PortfolioPage() {
       <Header />
       <section className="max-w-5xl mx-auto px-6 sm:px-10 py-8">
         <h1 className="reveal text-2xl font-semibold tracking-tight">PORTFOLIO</h1>
+        {vaultsError && (
+          <div className="mt-4 rounded-md border border-[var(--color-down)]/30 bg-[var(--color-down)]/10 px-4 py-2.5 text-xs text-[var(--color-down)]">
+            Live data is temporarily unavailable — your positions and balances may not show correctly. Please refresh in a moment.
+          </div>
+        )}
 
         {!address ? (
           <div className="reveal mt-10 glass rounded-xl p-10 text-center" style={{ animationDelay: '60ms' }}>

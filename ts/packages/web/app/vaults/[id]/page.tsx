@@ -17,7 +17,7 @@ import { fmtCompactUsd, fmtPct, fmtUsd, fromBaseUnits } from '@/lib/format';
 
 export default function TokenDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: vault, isLoading } = useVault(id);
+  const { data: vault, isLoading, isError } = useVault(id);
   const { data: week } = useHistory(id, '1w');
 
   return (
@@ -29,7 +29,7 @@ export default function TokenDetailPage() {
           ← Back
         </Link>
 
-        {isLoading || !vault ? (
+        {isLoading ? (
           <div className="mt-6 space-y-6">
             <div className="flex items-center gap-3">
               <Skeleton className="h-9 w-9 rounded-full" />
@@ -43,6 +43,19 @@ export default function TokenDetailPage() {
               </div>
               <Skeleton className="h-80 w-full rounded-xl" />
             </div>
+          </div>
+        ) : isError || !vault ? (
+          <div className="mt-16 text-center">
+            <h1 className="text-xl font-semibold tracking-tight">Vault unavailable</h1>
+            <p className="mt-3 text-sm text-[var(--color-muted)]">
+              We couldn’t load “{id}”. It may not exist, or the data service is temporarily down.
+            </p>
+            <Link
+              href="/earn"
+              className="mt-6 inline-block px-6 py-3 bg-[var(--color-accent)] text-[var(--color-accent-fg)] text-sm font-semibold uppercase tracking-tight"
+            >
+              Browse vaults
+            </Link>
           </div>
         ) : (
           <>

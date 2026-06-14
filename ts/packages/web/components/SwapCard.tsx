@@ -14,6 +14,7 @@ import { CaretDown, ArrowDown, ArrowsLeftRight } from '@/components/icons';
 import { TokenIcon } from '@/components/TokenIcon';
 import { TokenSelect, type SelectableToken } from '@/components/TokenSelect';
 import { fmtAmount, fmtPct, fmtUsd, fromBaseUnits, toBaseUnits } from '@/lib/format';
+import { humanizeTxError } from '@/lib/txError';
 
 type Side = 'buy' | 'redeem';
 
@@ -65,7 +66,12 @@ export function SwapCard({
   const minIn = 10n ** BigInt(vault.decimals) / 10n; // 0.1 of the sell token
   const insufficient = amountIn > sellBal;
   const belowMin = amountIn > 0n && amountIn < minIn;
-  const canSubmit = !!sender && amountIn >= minIn && !insufficient && !isPending;
+  // The wallet account reports the chains it can sign for; warn if mainnet isn't one of them (e.g. a
+  // wallet stuck on testnet) so the user doesn't sign a tx that fails against mainnet objects.
+  const networkMismatch =
+    !!account && Array.isArray(account.chains) && account.chains.length > 0 && !account.chains.some((ch) => ch === 'sui:mainnet');
+  // A paused vault reverts BOTH deposits and withdrawals on-chain, so block submission entirely.
+  const canSubmit = !!sender && !vault.paused && !networkMismatch && amountIn >= minIn && !insufficient && !isPending;
   const sellUsd = side === 'buy' ? vault.priceUsd / vault.sharePrice : vault.priceUsd;
   const buyUsd = side === 'buy' ? vault.priceUsd : vault.priceUsd / vault.sharePrice;
 
@@ -122,7 +128,9 @@ export function SwapCard({
       setInput('');
       await queryClient.invalidateQueries();
     } catch (e) {
-      setStatus({ kind: 'err', msg: e instanceof Error ? e.message : 'Transaction failed' });
+      // Silence intentional wallet rejections; map known failures to friendly copy instead of raw aborts.
+      const { msg, rejected } = humanizeTxError(e);
+      setStatus(rejected ? null : { kind: 'err', msg });
     }
   }
 
@@ -193,20 +201,34 @@ export function SwapCard({
 
         {/* action */}
         <div className="p-5">
+          {vault.paused && (
+            <div className="mb-3 rounded-md border border-[var(--color-down)]/40 bg-[var(--color-down)]/10 px-4 py-2.5 text-xs font-medium text-[var(--color-down)]">
+              This vault is paused. Deposits and withdrawals are temporarily disabled.
+            </div>
+          )}
+          {!vault.paused && networkMismatch && (
+            <div className="mb-3 rounded-md border border-[var(--color-down)]/40 bg-[var(--color-down)]/10 px-4 py-2.5 text-xs font-medium text-[var(--color-down)]">
+              Your wallet is on the wrong network. Switch it to Sui Mainnet to continue.
+            </div>
+          )}
           <button
             onClick={onSubmit}
-            disabled={!!sender && !canSubmit}
+            disabled={vault.paused || networkMismatch || (!!sender && !canSubmit)}
             className="w-full h-14 bg-[var(--color-accent)] text-[var(--color-accent-fg)] font-semibold text-base uppercase tracking-tight disabled:opacity-40 transition-opacity"
           >
-            {!sender
-              ? 'CONNECT WALLET'
-              : isPending
-                ? 'CONFIRMING…'
-                : insufficient
-                  ? `INSUFFICIENT ${sellSymbol}`
-                  : belowMin
-                    ? `MIN 0.1 ${sellSymbol}`
-                    : side}
+            {vault.paused
+              ? 'VAULT PAUSED'
+              : networkMismatch
+                ? 'WRONG NETWORK'
+                : !sender
+                  ? 'CONNECT WALLET'
+                  : isPending
+                    ? 'CONFIRMING…'
+                    : insufficient
+                      ? `INSUFFICIENT ${sellSymbol}`
+                      : belowMin
+                        ? `MIN 0.1 ${sellSymbol}`
+                        : side}
           </button>
 
           {status &&
@@ -220,7 +242,7 @@ export function SwapCard({
                 Transaction confirmed - view on SuiVision ↗
               </a>
             ) : (
-              <p className="mt-3 text-xs break-all text-[var(--color-down)]">{status.msg}</p>
+              <p className="mt-3 text-xs text-[var(--color-down)]">{status.msg}</p>
             ))}
 
           {gasSui != null && (
@@ -287,6 +309,7 @@ function Panel({
           <input
             inputMode="decimal"
             placeholder="0"
+            aria-label={`${label} amount (${symbol})`}
             value={value}
             onChange={(e) => onChange?.(e.target.value.replace(/[^0-9.]/g, ''))}
             className="bg-transparent outline-none text-2xl font-medium tracking-tight w-full min-w-0 placeholder:text-[var(--color-muted)]"
@@ -364,7 +387,7 @@ function PriceDetails({ vault }: { vault: Vault }) {
       {open && (
         <div className="px-5 pb-4 space-y-2.5 text-sm">
           <Row k="PRICE" v={fmtUsd(vault.priceUsd, 6)} />
-          <Row k="APR" v={<span className="text-[var(--color-up)]">{fmtPct(vault.apy.current)}</span>} />
+          <Row k="EST. APY" v={<span className="text-[var(--color-up)]">{fmtPct(vault.apy.current)}</span>} />
           <Row k="STAKE FEE" v={fmtPct(vault.fees.depositBps / 10000)} />
           <Row k="REDEEM FEE" v={fmtPct(vault.fees.withdrawBps / 10000)} />
           <Row k="PERFORMANCE FEE" v={fmtPct(vault.fees.protocolBps / 10000)} />

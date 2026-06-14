@@ -1,9 +1,14 @@
+// All formatters coerce non-finite input (NaN / Infinity from a 0 denominator or a bad API value) to a
+// safe placeholder rather than printing "$NaN" / "Infinity%" — defense-in-depth for the launch state.
 export const fmtUsd = (n: number, max = 2) =>
-  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, max) })}`;
+  !Number.isFinite(n)
+    ? '$0.00'
+    : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, max) })}`;
 
-export const fmtPct = (n: number, digits = 2) => `${(n * 100).toFixed(digits)}%`;
+export const fmtPct = (n: number, digits = 2) => (Number.isFinite(n) ? `${(n * 100).toFixed(digits)}%` : '—');
 
 export const fmtCompactUsd = (n: number) => {
+  if (!Number.isFinite(n)) return '$0.00';
   if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
   if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
   if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
@@ -11,7 +16,7 @@ export const fmtCompactUsd = (n: number) => {
 };
 
 export const fmtAmount = (n: number, digits = 4) =>
-  n.toLocaleString('en-US', { maximumFractionDigits: digits });
+  Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: digits }) : '0';
 
 /** Convert a UI string amount to base units (bigint) for a coin with `decimals`. */
 export const toBaseUnits = (value: string, decimals: number): bigint => {
