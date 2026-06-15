@@ -1,7 +1,7 @@
 import { Elysia, t } from 'elysia';
 import { cors } from '@elysiajs/cors';
 import { swagger } from '@elysiajs/swagger';
-import { SamClient, vaultRewards } from '@sam/sdk';
+import { SamClient, vaultRewards } from '@usesamxyz/sdk';
 import { config } from './config.js';
 import { IndexerDb } from './db.js';
 import { PythPriceProvider } from './prices.js';

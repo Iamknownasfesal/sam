@@ -1,4 +1,4 @@
-import type { SamClient } from '@sam/sdk';
+import type { SamClient } from '@usesamxyz/sdk';
 import { IndexerDb, type Snapshot } from './db.js';
 import type { PriceProvider } from './prices.js';
 import type { ProtocolRates } from './rates.js';

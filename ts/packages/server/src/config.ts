@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import type { Network } from '@sam/sdk';
+import type { Network } from '@usesamxyz/sdk';
 
 export interface ServerConfig {
   port: number;
@@ -14,7 +14,8 @@ export interface ServerConfig {
   runKeeper: boolean;
   /** How often the keeper rebalances each vault, ms. */
   keeperIntervalMs: number;
-  /** Allowed CORS origins; '*' (default) is dev-only - set SAM_CORS_ORIGIN in production. */
+  /** Allowed CORS origins. Defaults to '*' (any origin) since this is a public read/tx-build API;
+   *  set SAM_CORS_ORIGIN to a comma-separated allowlist to restrict it. */
   corsOrigin: string | string[] | boolean;
   /** Max requests per window per IP on the tx-building endpoints (0 disables). */
   rateLimitMax: number;

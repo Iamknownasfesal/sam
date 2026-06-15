@@ -1,5 +1,5 @@
 // Standalone indexer: snapshots vault state into sqlite on an interval, no API.
-import { SamClient } from '@sam/sdk';
+import { SamClient } from '@usesamxyz/sdk';
 import { config } from './config.js';
 import { IndexerDb } from './db.js';
 import { PythPriceProvider } from './prices.js';

@@ -15,7 +15,7 @@
     "@elysiajs/cors": "^1.2.0",
     "@elysiajs/swagger": "^1.2.0",
     "@mysten/sui": "^2.17.0",
-    "@sam/sdk": "workspace:*",
+    "@usesamxyz/sdk": "workspace:*",
     "elysia": "^1.2.0"
   },
   "devDependencies": {

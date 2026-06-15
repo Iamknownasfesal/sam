@@ -23,7 +23,7 @@ services:
       SAM_POLL_MS: '60000'
       SAM_DB: /data/sam-indexer.sqlite
       SAM_RUN_KEEPER: 'false' # keeper runs as its own service below
-      SAM_CORS_ORIGIN: ${SITE_URL:-https://usesam.xyz}
+      SAM_CORS_ORIGIN: '*' # public read/tx-build API: open to any origin so third-party apps and the SDK can call it
       SAM_RATELIMIT_MAX: '60'
       SAM_RATELIMIT_WINDOW_MS: '60000'
     volumes:

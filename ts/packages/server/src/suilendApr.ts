@@ -4,7 +4,7 @@
  * via Cetus. Suilend isn't on DefiLlama and its isolated markets each carry their own reward, so the
  * per-protocol allocation rows would otherwise show only the base rate (missing the bulk of the APY).
  */
-import type { SamClient, VaultConfig, SuilendMarketConfig } from '@sam/sdk';
+import type { SamClient, VaultConfig, SuilendMarketConfig } from '@usesamxyz/sdk';
 import type { PriceProvider } from './prices.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;

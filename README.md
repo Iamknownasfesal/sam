@@ -127,7 +127,7 @@ Run three processes (see `ts/packages/server/.env.example`, `ts/packages/web/.en
 
 | Process | Command | Notes |
 | --- | --- | --- |
-| API + indexer | `bun run start` (`SAM_RUN_KEEPER=false`) | Public; behind TLS + origin-locked `SAM_CORS_ORIGIN`. |
+| API + indexer | `bun run start` (`SAM_RUN_KEEPER=false`) | Public; behind TLS. CORS open to any origin (`SAM_CORS_ORIGIN='*'`) so third-party apps and the SDK can call it. |
 | Keeper | `bun run keeper` | Private. Holds the keeper signer (`SAM_KEEPER_SECRET`); rebalances hourly. |
 | Web | `bun run build && bun run start` | Next.js production server behind TLS. |
 

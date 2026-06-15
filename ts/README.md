@@ -2,7 +2,7 @@
 
 Bun monorepo powering a UI for the SAM vaults (deposit SUI → samSUI, redeem, rebalance).
 
-- **`packages/sdk`** (`@sam/sdk`) — typed client over the on-chain vaults. Generated
+- **`packages/sdk`** (`@usesamxyz/sdk`) — typed client over the on-chain vaults. Generated
   Move bindings via [`@mysten/codegen`](https://www.npmjs.com/package/@mysten/codegen),
   live reads, quotes, and transaction builders.
 - **`packages/server`** (`@sam/server`) — [ElysiaJS](https://elysiajs.com) JSON API + a
@@ -22,7 +22,7 @@ Requires Bun ≥ 1.3 and the `sui` CLI (for `sui move summary` during codegen).
 ## SDK
 
 ```ts
-import { SamClient } from '@sam/sdk';
+import { SamClient } from '@usesamxyz/sdk';
 
 const sam = new SamClient({ network: 'mainnet' });
 

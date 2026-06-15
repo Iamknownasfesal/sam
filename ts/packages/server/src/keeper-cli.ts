@@ -1,4 +1,4 @@
-import { SamClient } from '@sam/sdk';
+import { SamClient } from '@usesamxyz/sdk';
 import { config } from './config.js';
 import { Keeper, loadKeeperSigner } from './keeper.js';
 

@@ -6,7 +6,7 @@
  *   bun soak.ts            # run forever (until killed)
  *   SOAK_API=http://localhost:3001 SOAK_FLOOR_SUI=3 bun soak.ts
  */
-import { SamClient } from '@sam/sdk';
+import { SamClient } from '@usesamxyz/sdk';
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { Transaction } from '@mysten/sui/transactions';

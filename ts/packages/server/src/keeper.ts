@@ -4,7 +4,7 @@
  * reads) and redeploys any idle balance. In production, run this with a dedicated funded key via
  * SAM_KEEPER_SECRET; for local dev it falls back to the Sui keystore.
  */
-import type { SamClient } from '@sam/sdk';
+import type { SamClient } from '@usesamxyz/sdk';
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import type { Transaction } from '@mysten/sui/transactions';
