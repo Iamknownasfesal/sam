@@ -18,22 +18,10 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "publishConfig": {
-    "access": "public",
-    "main": "./dist/index.js",
-    "module": "./dist/index.js",
-    "types": "./dist/index.d.ts",
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "import": "./dist/index.js"
-      }
-    }
-  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "tsc -p tsconfig.build.json",
+    "build:publish": "bun run scripts/build-publish.ts",
+    "prepublishOnly": "echo 'Publish via: npm run build:publish && npm publish ./.publish --otp=<code> (do not publish this folder directly)' && exit 1",
     "summaries": "bun run scripts/summaries.ts",
     "codegen": "bun run scripts/summaries.ts && sui-ts-codegen generate",
     "typecheck": "tsc --noEmit"
