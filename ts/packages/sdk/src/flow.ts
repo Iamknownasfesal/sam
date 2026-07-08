@@ -24,6 +24,7 @@ function refs(config: SamConfig, vault: VaultConfig) {
     SAM: config.packages.sam,
     SCA: config.packages.scallop,
     SUI: config.packages.suilend,
+    SUI_CORE: config.packages.suilendCore,
     NAV: config.packages.naviAdapter,
     CLOCK: config.clock,
     SYS: config.suiSystemState,
@@ -73,6 +74,18 @@ export function refreshNaviPrice(tx: Transaction, config: SamConfig, vault: Vaul
   });
 }
 
+/** Fold one reward into an in-progress `RewardHarvest` (used when a market pays more than one reward and
+ * the single-call flow wrappers, which begin+harvest+end atomically, can't be chained). */
+function harvestReward(tx: Transaction, r: ReturnType<typeof refs>, m: SuilendMarketConfig, harvest: Arg, rw: SuilendMarketConfig['reward']) {
+  const o = (id: string) => tx.object(id);
+  const t3 = [m.poolType, r.coinType, r.samCoinType];
+  if (rw.kind === 'cetus') {
+    tx.moveCall({ target: `${r.SUI}::suilend_adapter::harvest_reward`, typeArguments: [...t3, rw.rewardType, rw.midType], arguments: [o(m.adapter), harvest, o(m.lendingMarket), o(rw.cetusConfig), o(rw.rewardPool), o(rw.midPool), o(r.CLOCK)] });
+  } else if (rw.kind === 'lst') {
+    tx.moveCall({ target: `${r.SUI}::suilend_adapter::harvest_reward_lst`, typeArguments: [...t3, rw.rewardType], arguments: [o(m.adapter), harvest, o(m.lendingMarket), o(rw.cetusConfig), o(rw.lstInfo), o(r.SYS), o(rw.midPool), o(r.CLOCK)] });
+  }
+}
+
 /** Approve one Suilend market onto the shared request, picking the wrapper that matches its reward kind. */
 function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: SuilendMarketConfig, ptr: Arg, avs: Arg) {
   const o = (id: string) => tx.object(id);
@@ -87,6 +100,30 @@ function approveSuilendMarket(tx: Transaction, r: ReturnType<typeof refs>, m: Su
     }
     return;
   }
+
+  // A market with more than one concurrent reward can't use the single-call flow wrappers (they harvest at
+  // most one reward, then finalize). Compose the cycle by hand: begin_approve -> harvest each -> end_approve.
+  const extras = m.extraRewards ?? [];
+  if (HARVEST_REWARDS && extras.length > 0) {
+    const t3 = [m.poolType, r.coinType, r.samCoinType];
+    const noneExemption = tx.moveCall({
+      target: `0x1::option::none`,
+      typeArguments: [`${r.SUI_CORE}::lending_market::RateLimiterExemption<${m.poolType}, ${r.coinType}>`],
+    });
+    const harvest = tx.moveCall({
+      target: `${r.SUI}::suilend_adapter::begin_approve`,
+      typeArguments: t3,
+      arguments: [o(m.adapter), o(r.state), o(m.lendingMarket), o(r.CLOCK), noneExemption],
+    });
+    for (const rw of [m.reward, ...extras]) harvestReward(tx, r, m, harvest, rw);
+    tx.moveCall({
+      target: `${r.SUI}::suilend_adapter::end_approve`,
+      typeArguments: t3,
+      arguments: [o(m.adapter), o(r.state), ptr, harvest, o(r.CLOCK), avs],
+    });
+    return;
+  }
+
   const rw = m.reward;
   if (HARVEST_REWARDS && rw.kind === 'lst') {
     tx.moveCall({ target: `${r.SUI}::flow::approve_suilend_lst`, typeArguments: [m.poolType, r.coinType, r.samCoinType, rw.rewardType], arguments: [...base, o(rw.cetusConfig), o(rw.lstInfo), o(r.SYS), o(rw.midPool), o(r.CLOCK), avs] });

@@ -96,6 +96,9 @@ export interface SuilendMarketConfig {
   /** true => the staked-SUI market (uses the unstake flow on withdraw). */
   staked: boolean;
   reward: SuilendReward;
+  /** Additional concurrent rewards this market emits beyond `reward` (Suilend can attach several reward
+   * streams to one reserve, e.g. Ember USDC paying both BLUE and sSUI). Each is harvested and valued too. */
+  extraRewards?: SuilendReward[];
 }
 
 export interface VaultConfig {
@@ -124,6 +127,8 @@ export interface SamConfig {
     apr: string;
     scallop: string;
     suilend: string;
+    /** Suilend's own (core) package, for constructing its `RateLimiterExemption` type. */
+    suilendCore: string;
     naviAdapter: string;
     samSui: string;
     samUsdc: string;
@@ -186,6 +191,7 @@ export const MAINNET: SamConfig = {
     apr: '0xd4450b190660b6df4eeb7151dfc249e565ed727aea37bf9aea9266bcece6d8af',
     scallop: '0x13e5a8e8a29b62fed77dfd0cd8d35a08d55e690dba2b430437449f135cd09ec9',
     suilend: '0xf28ffed06bc7d07fca5d6044dd089ba8db46b0d97f506fe98c008cabc864fad5',
+    suilendCore: '0xf95b06141ed4a174f239417323bde3f209b972f5930d8521ea38a52aff3a6ddf',
     naviAdapter: '0x90f21445ffb8786a327c31949a70d67c46576cb66c8913db1a689ab72829bf60',
     samSui: '0x35e9d80fae26caac6752d8d3c86ba3121bbbef0ba3c2640abc830c28e9363a8d',
     samUsdc: '0x7287f5a7f06e456252222302fdb4acbb4f410b9d2176d0eb8ab7c416303d348c',
@@ -277,8 +283,10 @@ export const MAINNET: SamConfig = {
           poolType: EMBER_POOL,
           reserveArrayIndex: 1,
           staked: false,
-          // Ember reserve pays BLUE: swap BLUE -> SUI -> USDC on Cetus.
+          // Ember reserve pays BLUE (swap BLUE -> SUI -> USDC on Cetus) and, since 2026-07, also sSUI
+          // (redeem sSUI -> SUI via SpringSUI, then SUI -> USDC), harvested + valued as a second stream.
           reward: { kind: 'cetus', cetusConfig: CETUS_GLOBAL_CONFIG, rewardPool: BLUE_SUI_POOL, midPool: USDC_SUI_POOL, rewardType: BLUE_TYPE, midType: SUI_TYPE, rewardIndex: 4 },
+          extraRewards: [{ kind: 'lst', cetusConfig: CETUS_GLOBAL_CONFIG, lstInfo: SSUI_LST_INFO, midPool: USDC_SUI_POOL, rewardType: SSUI_TYPE }],
         },
         {
           id: 'matrixdock',
@@ -337,7 +345,8 @@ export function rewardSymbol(coinType: string): string {
 
 /** Reward symbols a suilend market emits ([] for a no-reward market). */
 export function marketRewards(market: SuilendMarketConfig): string[] {
-  return market.reward.kind === 'none' ? [] : [rewardSymbol(market.reward.rewardType)];
+  const all = [market.reward, ...(market.extraRewards ?? [])];
+  return all.filter((r) => r.kind !== 'none').map((r) => rewardSymbol((r as { rewardType: string }).rewardType));
 }
 
 /** The distinct set of bonus reward tokens a vault harvests across all its markets + NAVI. */

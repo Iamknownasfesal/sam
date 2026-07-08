@@ -4,7 +4,7 @@
  * via Cetus. Suilend isn't on DefiLlama and its isolated markets each carry their own reward, so the
  * per-protocol allocation rows would otherwise show only the base rate (missing the bulk of the APY).
  */
-import type { SamClient, VaultConfig, SuilendMarketConfig } from '@usesamxyz/sdk';
+import type { SamClient, VaultConfig, SuilendMarketConfig, SuilendReward } from '@usesamxyz/sdk';
 import type { PriceProvider } from './prices.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -82,24 +82,29 @@ export class SuilendApr {
     const borrowApr = interpolate(utils, borrowAprs, util * 100) / 10_000;
     const baseApr = borrowApr * util * (1 - spread);
 
-    // Reward APR: annualize the active deposit-reward emissions for this market's reward token.
+    // Reward APR: annualize the active deposit-reward emissions for every reward token this market pays
+    // (a reserve can carry several concurrent streams, e.g. Ember USDC paying both BLUE and sSUI).
     let rewardApr = 0;
-    if (m.reward.kind !== 'none') {
+    const rewards = [m.reward, ...(m.extraRewards ?? [])].filter((rw) => rw.kind !== 'none');
+    if (rewards.length) {
       const now = Date.now();
       const depositUsd = (totalDeposits / 10 ** coinDecimals) * coinUsd;
-      const rewardUsd = await this.rewardPriceUsd(m, suiUsd);
       const pools = r.deposits_pool_reward_manager.fields.pool_rewards;
-      for (const pr of pools) {
-        const f = pr?.fields;
-        if (!f) continue;
-        const start = Number(f.start_time_ms);
-        const end = Number(f.end_time_ms);
-        if (!(start <= now && now < end)) continue;
-        const rewardType = `0x${f.coin_type.fields.name}`.toLowerCase();
-        if (rewardType !== m.reward.rewardType.toLowerCase()) continue; // only the configured reward
-        const annualEmission = (Number(f.total_rewards) * YEAR_MS) / (end - start);
-        const annualUsd = (annualEmission / 10 ** REWARD_DECIMALS) * rewardUsd;
-        if (depositUsd > 0) rewardApr += annualUsd / depositUsd;
+      for (const rw of rewards) {
+        const wantType = (rw as { rewardType: string }).rewardType.toLowerCase();
+        const rewardUsd = await this.rewardPriceUsd(rw, suiUsd);
+        for (const pr of pools) {
+          const f = pr?.fields;
+          if (!f) continue;
+          const start = Number(f.start_time_ms);
+          const end = Number(f.end_time_ms);
+          if (!(start <= now && now < end)) continue;
+          const rewardType = `0x${f.coin_type.fields.name}`.toLowerCase();
+          if (rewardType !== wantType) continue;
+          const annualEmission = (Number(f.total_rewards) * YEAR_MS) / (end - start);
+          const annualUsd = (annualEmission / 10 ** REWARD_DECIMALS) * rewardUsd;
+          if (depositUsd > 0) rewardApr += annualUsd / depositUsd;
+        }
       }
     }
     return baseApr + rewardApr;
@@ -107,10 +112,10 @@ export class SuilendApr {
 
   /** USD price of a market's reward token. LST rewards (sSUI) track SUI; plain tokens (BLUE/DEEP) are
    * priced off their Cetus REWARD/SUI pool. */
-  private async rewardPriceUsd(m: SuilendMarketConfig, suiUsd: number): Promise<number> {
-    if (m.reward.kind === 'lst') return suiUsd; // sSUI ~ SUI (slight LST premium ignored)
-    if (m.reward.kind === 'cetus') {
-      const obj = await this.sam.sui.getObject({ id: m.reward.rewardPool, options: { showContent: true } });
+  private async rewardPriceUsd(rw: SuilendReward, suiUsd: number): Promise<number> {
+    if (rw.kind === 'lst' || rw.kind === 'lst-native') return suiUsd; // sSUI ~ SUI (slight LST premium ignored)
+    if (rw.kind === 'cetus') {
+      const obj = await this.sam.sui.getObject({ id: rw.rewardPool, options: { showContent: true } });
       const f = (obj as any).data?.content?.fields;
       const sqrt = Number(f.current_sqrt_price);
       const suiPerReward = (sqrt / 2 ** 64) ** 2; // Pool<REWARD, SUI>, both 9-dec: SUI per REWARD
