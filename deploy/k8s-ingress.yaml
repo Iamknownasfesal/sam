@@ -1,0 +1,105 @@
+# Bridges the existing k8s ingress-nginx (hostNetwork) to the SAM docker-compose
+# stack, which publishes on the host's docker-bridge gateway 172.17.0.1.
+# k8s Endpoints cannot target 127.0.0.0/8, so we use the bridge IP (host-private).
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-web
+  namespace: web
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+      protocol: TCP
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: sam-web
+  namespace: web
+subsets:
+  - addresses:
+      - ip: 172.17.0.1
+    ports:
+      - name: http
+        port: 3000
+        protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-api
+  namespace: web
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3001
+      protocol: TCP
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: sam-api
+  namespace: web
+subsets:
+  - addresses:
+      - ip: 172.17.0.1
+    ports:
+      - name: http
+        port: 3001
+        protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sam-web
+  namespace: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: usesam.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sam-web
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - usesam.xyz
+      secretName: usesam-xyz-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sam-api
+  namespace: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.usesam.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sam-api
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - api.usesam.xyz
+      secretName: api-usesam-xyz-tls

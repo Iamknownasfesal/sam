@@ -1,0 +1,21 @@
+# Local, untracked override (auto-merged by `docker compose`).
+# Adds a docker-bridge (172.17.0.1) binding alongside the upstream 127.0.0.1
+# binding so the host-network k8s ingress-nginx can reach the containers
+# (k8s Endpoints cannot target 127.0.0.0/8). Neither address is internet-reachable.
+# Kept out of the tracked docker-compose.yml so `git pull --ff-only` never conflicts.
+services:
+  api:
+    ports:
+      - '172.17.0.1:3001:3001'
+  web:
+    ports:
+      - '172.17.0.1:3000:3000'
+  docs:
+    ports:
+      - '172.17.0.1:3002:80'
+  keeper:
+    environment:
+      # Lower the per-rebalance gas budget from the 0.6 SUI default to 0.1 SUI
+      # (actual cost ~0.02-0.05). Avoids the "need a single coin >= budget" stall
+      # when the keeper's gas is fragmented/low.
+      SAM_KEEPER_GAS_BUDGET: '100000000'

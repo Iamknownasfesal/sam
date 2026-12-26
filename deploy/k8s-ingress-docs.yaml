@@ -1,0 +1,53 @@
+# Bridges k8s ingress-nginx -> docs-compose container (docker-bridge 172.17.0.1:3002).
+# Same pattern as sam-web/sam-api in k8s-ingress.yaml.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-docs
+  namespace: web
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3002
+      protocol: TCP
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: sam-docs
+  namespace: web
+subsets:
+  - addresses:
+      - ip: 172.17.0.1
+    ports:
+      - name: http
+        port: 3002
+        protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sam-docs
+  namespace: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: docs.usesam.xyz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sam-docs
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - docs.usesam.xyz
+      secretName: docs-usesam-xyz-tls
